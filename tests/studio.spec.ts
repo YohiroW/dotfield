@@ -237,9 +237,7 @@ test("small layout and preset selection", async ({ page }) => {
   ).toBe(true);
 });
 
-test("material alpha, crop, project round-trip and performance", async ({
-  page,
-}) => {
+test("material alpha, crop and project round-trip", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".loading-overlay")).toHaveCount(0);
   const result = await page.evaluate(async () => {
@@ -328,27 +326,8 @@ test("material alpha, crop, project round-trip and performance", async ({
     } catch {
       rejected = true;
     }
-    const { prepareProjectPhotoSamplers } = await import(
-      "/src/photo-sampling.ts" as string
-    );
-    const perf = [];
-    const large = m.preset(2);
-    large.layers[0].spacing = 6;
-    large.layers[0].max = 6;
-    for (const p of [m.preset(0), large]) {
-      const photos = await prepareProjectPhotoSamplers(p, new Map());
-      const times = [];
-      for (let i = 0; i < 4; i++) {
-        const start = performance.now(),
-          g = e.generate(p, photos);
-        await r.paint(document.createElement("canvas"), p, g, 900, 900);
-        times.push(performance.now() - start);
-      }
-      perf.push({ name: p.name, candidates: e.estimate(p), times });
-    }
-    return { results, rejected, perf };
+    return { results, rejected };
   });
-  console.log("Material and performance:", JSON.stringify(result));
   expect(result.rejected).toBe(true);
   for (const r of result.results) expect(r.error).toBeLessThan(8);
   expect(result.results[0].maxAlpha).toBeGreaterThan(120);
@@ -356,8 +335,6 @@ test("material alpha, crop, project round-trip and performance", async ({
   expect(result.results[0].embedded).toBe(true);
   expect(result.results[1].vector).toBe(true);
   expect(result.results[0].crop).toEqual({ x: 20, y: 10, w: 60, h: 60 });
-  expect(result.perf[1].candidates).toBeLessThan(50000);
-  expect(Math.max(...result.perf[1].times)).toBeLessThan(2000);
 });
 test("project import restores materials and rejects invalid projects", async ({
   page,

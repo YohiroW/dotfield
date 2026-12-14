@@ -102,6 +102,20 @@ const radialGrid = {
   max: 18,
 } as const;
 
+export const presetNames = [
+  "Newsprint still life",
+  "Two-ink still life",
+  "Stipple moon",
+  "Houndstooth",
+  "Moiré rosettes",
+  "Atomic stars",
+  "Optical fold",
+  "Radial gradient",
+  "Concentric ripples",
+  "Sunburst",
+  "Cobalt escarpment",
+] as const;
+
 export const presets: readonly ((project: Project) => ProjectLayer[])[] = [
   (p) => pearPrint(p, false),
   (p) => pearPrint(p, true),

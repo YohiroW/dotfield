@@ -6,6 +6,7 @@ import {
   FilePlus2,
   FolderOpen,
   Languages,
+  Images,
   Save,
 } from "lucide-react";
 import { t, useLanguagePreference, setLocale } from "@/i18n";
@@ -79,11 +80,15 @@ export function FileMenu({
   onNew,
   onOpen,
   onSave,
+  manageAssets,
+  assetUsage,
   randomCommand,
 }: {
   onNew: () => void;
   onOpen: () => void;
   onSave: () => void;
+  manageAssets: (opener: HTMLElement) => void;
+  assetUsage: string;
   randomCommand?: {
     label: string;
     disabled: boolean;
@@ -145,6 +150,20 @@ export function FileMenu({
             <span className="truncate">{randomCommand.label}</span>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem
+          aria-label={t("Manage assets")}
+          onSelect={() => {
+            if (trigger.current) manageAssets(trigger.current);
+          }}
+        >
+          <Images />
+          <span>
+            {t("Manage assets")}
+            <span className="block text-xs text-muted-foreground">
+              {assetUsage}
+            </span>
+          </span>
+        </DropdownMenuItem>
         <DropdownMenuItem ref={saveItem} onSelect={onSave}>
           <Save />
           {t("Save project")}

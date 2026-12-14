@@ -74,7 +74,9 @@ To start a separate composition, choose **New from photo** in the toolbar and pi
 
 **Sample a photograph.** Add a PNG, JPEG or WebP image layer and click **Create photo halftone**. The editor keeps the original as a hidden source and selects a new dot layer’s photo field. Adjust contrast, invert the tones or pick a color channel. **Compare source** splits the preview at a draggable divider. Use the arrow keys on the divider for fine adjustments. SVG and PNG always export the composition.
 
-You can also add **Photo tone** to an existing dot layer, choose a source and blend it with other fields. Sampling follows the source image’s placement, rotation and stretch. Darkness drives size by default, with transparent samples contributing zero. The sampling raster is limited to 2048 px on its longest side. Source controls and line geometry travel with the project. The app opens master’s v1 projects; projects using the new field types require this editor.
+You can also add **Photo tone** to an existing dot layer, choose a source and blend it with other fields. If there is no image layer, choose a file to add a hidden source and its field in one undo step. Canceling leaves the artwork unchanged. A field without a source is skipped until you select or import an image. Sampling follows the source image’s placement, rotation and stretch. Darkness drives size by default, with transparent samples contributing zero. The sampling raster is limited to 2048 px on its longest side. Source controls and line geometry travel with the project. The app opens master’s v1 projects; projects using the new field types require this editor.
+
+Use **Hide guides** in the canvas toolbar to inspect the artwork without handles or selection outlines. **Show guides** restores them for the same selection. If rotating or resizing the grid moves the handle off the canvas, choose **Grid → Reset grid origin**. For numeric edits, press Enter or leave the field to commit, or press Escape to restore the previous value.
 
 ## Saving and Exporting
 
@@ -83,6 +85,10 @@ The editor automatically saves the current project in this browser's local stora
 Wait for **Saved on this device** before closing the tab, especially after importing an image. If another tab has saved a newer version, autosave pauses. Choose **Save a copy** to keep your edits before reloading the saved version. If restoration fails, use **Download original** to keep the unreadable record before trying to replace it.
 
 Replacing or deleting the last layer that uses a photo removes that photo from subsequent project files. Hidden source layers and reusable patterns stay in the project. You can undo the change during the current session.
+
+**File → Manage assets** shows the remaining space and which layers use each asset. Select only the unused patterns you want to remove. The Layers panel also shows this command when at least 80% of the 32 assets or 48 MB allowance is in use.
+
+Before downloading, check the excluded layers in **Export**. Expand **Export preview** for a scaled view using the PNG export settings.
 
 | Format       | Result                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,7 +105,7 @@ Image layers preserve the source color and alpha channel. When an unlocked image
 - Drag the image to move it.
 - Drag an edge handle to stretch its width or height.
 - Drag a corner handle to resize proportionally, or hold Shift while dragging an edge.
-- Press Escape during resizing to cancel that resize.
+- Press Escape while moving or resizing to cancel the gesture.
 - Use the inspector for exact position, dimensions, rotation, opacity, and blending.
 - Use **Reset size** to restore the original aspect ratio and canvas-fit dimensions while keeping position and rotation.
 - **Replace image** fits the replacement proportionally inside the current image frame and preserves its center and rotation. To match the frame dimensions exactly, open the arrow beside the button and choose **Keep current width and height**.

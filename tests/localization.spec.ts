@@ -110,9 +110,18 @@ test("Chinese controls, presets, export and errors are localized at desktop and 
   await page.screenshot({ path: "test-results/localization-zh-desktop.png" });
   await page.getByRole("button", { name: "预设", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "预览预设 6" }),
+    page.getByRole("button", { name: "预览预设 6 · 复古星芒", exact: true }),
   ).toBeVisible();
   await expect(page.locator(".preset-card")).toHaveCount(presets.length);
+  const names = await page
+    .locator(".preset-card")
+    .evaluateAll((cards) =>
+      cards.map((card) => card.getAttribute("aria-label")?.split(" · ")[1]),
+    );
+  expect(new Set(names).size).toBe(presets.length);
+  for (const name of names) {
+    expect(name).toMatch(/[\u3400-\u9fff]/);
+  }
   await page.getByRole("button", { name: "关闭对话框" }).click();
   await page.getByRole("button", { name: "导出", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "导出" })).toContainText(

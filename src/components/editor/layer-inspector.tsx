@@ -4,12 +4,17 @@ import { SelectionList } from "./selection-list";
 import { CoordinateParameter } from "./coordinate-parameter";
 import { useContext } from "react";
 import { t, localizedName } from "@/i18n";
-import { clamp, gridOffsetBounds } from "@/engine";
+import { gridOffsetBounds } from "@/engine";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { EditContext, NumericParameter, OptionField } from "./controls";
+import {
+  EditContext,
+  NumericParameter,
+  OptionField,
+  ParameterInput,
+} from "./controls";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import {
@@ -117,7 +122,14 @@ export function LayerInspector({
                     variant="outline"
                     onClick={() =>
                       apply((p) => {
-                        delete p.assets.find((a) => a.id === asset.id)!.crop;
+                        const index = p.assets.findIndex(
+                          (a) => a.id === asset.id,
+                        );
+                        if (index >= 0) {
+                          const restored = { ...p.assets[index] };
+                          delete restored.crop;
+                          p.assets[index] = restored;
+                        }
                       })
                     }
                   >
@@ -223,6 +235,15 @@ export function LayerInspector({
             setLayer(axis === "x" ? { offsetX: value } : { offsetY: value })
           }
         />
+        <Button
+          variant="outline"
+          className="mt-3 w-full whitespace-normal"
+          disabled={!(active.offsetX || active.offsetY)}
+          onClick={() => setLayer({ offsetX: 0, offsetY: 0 })}
+        >
+          <RotateCcw size={13} />
+          {t("Reset grid origin")}
+        </Button>
       </InspectorSection>
       <InspectorSection title={t("Dot size")} defaultOpen>
         <NumericParameter
@@ -511,28 +532,16 @@ export function LayerInspector({
           />
           <Label className="select-row">
             <span>{t("Variation seed")}</span>
-            <Input
-              aria-label={t("Variation seed")}
-              type="number"
+            <ParameterInput
+              label={t("Variation seed")}
               value={active.jitter.seed}
               min={0}
               max={2147483647}
-              onFocus={begin}
-              onBlur={end}
-              onChange={(e) => {
-                if (
-                  e.target.value !== "" &&
-                  Number.isFinite(e.target.valueAsNumber)
-                )
-                  setLayer({
-                    jitter: {
-                      ...active.jitter,
-                      seed: Math.round(
-                        clamp(e.target.valueAsNumber, 0, 2147483647),
-                      ),
-                    },
-                  });
-              }}
+              step={1}
+              integer
+              onChange={(seed) =>
+                setLayer({ jitter: { ...active.jitter, seed } })
+              }
             />
           </Label>
           <Button

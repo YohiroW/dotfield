@@ -1,4 +1,5 @@
 import { PatternThumbnail } from "@/components/editor/pattern-glyph";
+import { AssetThumbnail } from "@/components/editor/previews";
 import { SourceComparison } from "@/components/editor/source-comparison";
 import { ArtboardRulers } from "@/components/editor/artboard-rulers";
 import { CircleDot, Columns2, PenLine } from "lucide-react";
@@ -48,11 +49,13 @@ import {
   Sparkles,
   Undo2,
   Redo2,
+  Scan,
   X,
   Move,
 } from "lucide-react";
 import {
   type Project,
+  type ProjectLayer,
   type Layer,
   type PictureLayer,
   pictureLayer,
@@ -76,10 +79,14 @@ import { rollRandomLayer } from "@/pattern-generation";
 import { paint, exportSvg, exportPng, download } from "@/render";
 import { readPicture, readAsset, cropAsset } from "@/assets";
 import {
+  assetBytes,
   checkAssetBudget,
+  MAX_ASSETS,
+  MAX_ASSET_BYTES,
   MAX_PROJECT_BYTES,
   projectFile,
   removeUnusedPictures,
+  usesAsset,
   validateProject,
 } from "@/storage";
 
@@ -119,6 +126,9 @@ const ArtworkDialog = React.lazy(
 const PatternDialog = React.lazy(
   () => import("./components/editor/pattern-dialog"),
 );
+const AssetDialog = React.lazy(
+  () => import("./components/editor/asset-dialog"),
+);
 
 type CanvasTool =
   | "select"
@@ -128,6 +138,33 @@ type CanvasTool =
       field: Field;
       started: boolean;
     };
+
+function initialLayer(layers: ProjectLayer[]) {
+  return (
+    layers.find((l) => l.visible && (l.kind === "dots" || !l.locked)) ??
+    layers.find((l) => l.visible) ??
+    layers[0]
+  );
+}
+
+function LayerThumbnail({
+  layer,
+  project,
+}: {
+  layer: ProjectLayer;
+  project: Project;
+}) {
+  if (layer.kind === "dots" && layer.shape !== "custom") {
+    return <PatternThumbnail shape={layer.shape} />;
+  }
+  const asset = project.assets.find((a) => a.id === layer.assetId);
+  if (!asset) return null;
+  return layer.kind === "image" ? (
+    <img alt="" src={asset.data} />
+  ) : (
+    <AssetThumbnail asset={asset} color={layer.color} />
+  );
+}
 
 export function Workbench() {
   const locale = useLocale();
@@ -197,7 +234,7 @@ export function Workbench() {
   const restore = useCallback((valid: Project) => {
     projectRef.current = valid;
     setProject(valid);
-    setSelected(valid.layers[0]?.id || "");
+    setSelected(initialLayer(valid.layers)?.id ?? "");
   }, []);
   const {
     ready,
@@ -211,7 +248,9 @@ export function Workbench() {
   const [notice, setNotice] = useState<
       (Notice & { artboard?: boolean }) | null
     >(null),
-    [modal, setModal] = useState<"presets" | "export" | "pattern" | null>(null),
+    [modal, setModal] = useState<
+      "presets" | "export" | "pattern" | "assets" | null
+    >(null),
     [busy, setBusy] = useState(false);
   // Only an uninterrupted run may replace a pattern without confirmation.
   const lastRoll = useRef<Layer | null>(null);
@@ -243,12 +282,14 @@ export function Workbench() {
     [viewport, setViewport] = useState({ width: 800, height: 800 }),
     [tool, setTool] = useState<CanvasTool>("select");
   const [compareField, setCompareField] = useState<string | null>(null);
+  const [guidesVisible, setGuidesVisible] = useState(true);
   const [pngScale, setPngScale] = useState(1),
     [historyVersion, setHistoryVersion] = useState(0),
     [ms, setMs] = useState(0),
     [renderError, setRenderError] = useState("");
   const undoStack = useRef<Project[]>([]),
     redoStack = useRef<Project[]>([]),
+    cancelPictureDrag = useRef<(() => void) | null>(null),
     transaction = useRef<Project | null>(null),
     canvas = useRef<HTMLCanvasElement>(null),
     stage = useRef<HTMLDivElement>(null),
@@ -257,10 +298,11 @@ export function Workbench() {
     projectInput = useRef<HTMLInputElement>(null),
     pictureInput = useRef<HTMLInputElement>(null),
     newPhotoInput = useRef<HTMLInputElement>(null),
-    pictureReplace = useRef<{
-      layerId: string;
-      sizing: ReplacementSizing;
-    } | null>(null);
+    pictureImport = useRef<
+      | { kind: "replace"; layerId: string; sizing: ReplacementSizing }
+      | { kind: "tone"; layerId: string; fieldId?: string }
+      | null
+    >(null);
   const updateProject = useCallback(
     (next: Project) => {
       projectRef.current = next;
@@ -294,12 +336,9 @@ export function Workbench() {
       const before = projectRef.current,
         next: Project = {
           ...structuredClone({ ...before, assets: [] }),
-          // Image payloads are immutable strings. Clone mutable metadata only,
-          // so dragging a full-resolution picture does not copy/stringify MBs.
-          assets: before.assets.map((a) => ({
-            ...a,
-            ...(a.crop ? { crop: { ...a.crop } } : {}),
-          })),
+          // Replace changed assets as a whole. Unchanged versions are shared
+          // by undo snapshots and the renderer's image caches.
+          assets: [...before.assets],
         };
       mutate(next);
       for (const layer of next.layers) {
@@ -338,6 +377,7 @@ export function Workbench() {
     setPan({ x: 0, y: 0 });
     setTool("select");
     setCompareField(null);
+    setGuidesVisible(true);
     setInspectorTab("selection");
     setFieldId(null);
   };
@@ -348,9 +388,13 @@ export function Workbench() {
       Object.assign(p, next);
     });
     resetWorkspace();
-    setSelected(next.layers[0]?.id || "");
+    setSelected(initialLayer(next.layers)?.id ?? "");
   };
   const undo = () => {
+    if (cancelPictureDrag.current) {
+      cancelPictureDrag.current();
+      return;
+    }
     lastRoll.current = null;
     setNotice((message) => (message?.artboard ? null : message));
     end();
@@ -362,6 +406,7 @@ export function Workbench() {
     }
   };
   const redo = () => {
+    if (cancelPictureDrag.current) return;
     lastRoll.current = null;
     setNotice((message) => (message?.artboard ? null : message));
     end();
@@ -380,7 +425,8 @@ export function Workbench() {
     if (modal) setNotice(null);
   }, [modal]);
   const current =
-    project.layers.find((l) => l.id === selected) || project.layers[0];
+    project.layers.find((l) => l.id === selected) ??
+    initialLayer(project.layers);
   const active = current?.kind === "dots" ? current : undefined;
   const activePicture = current?.kind === "image" ? current : undefined;
   const pictureAsset = project.assets.find(
@@ -417,6 +463,9 @@ export function Workbench() {
     ...fields.filter((f) => !localController(f)).reverse(),
   ];
   function fieldSummary(f: Field, base: boolean) {
+    if (f.kind === "photo" && !availablePhotoFields?.includes(f)) {
+      return t("Choose an image");
+    }
     const control = localController(f);
     const strength = Math.round(f.strength * 100) + "%";
     if (control) {
@@ -466,6 +515,43 @@ export function Workbench() {
     !!compareAsset;
 
   const asset = project.assets.find((a) => a.id === active?.assetId);
+  const usedBytes = project.assets.reduce(
+    (sum, item) => sum + assetBytes(item),
+    0,
+  );
+  const assetWarning =
+    project.assets.length >= MAX_ASSETS * 0.8 ||
+    usedBytes >= MAX_ASSET_BYTES * 0.8;
+  const freeMB = (MAX_ASSET_BYTES - usedBytes) / (1024 * 1024);
+  const assetUsage = t("{count} / {max} assets · {free} MB free", {
+    count: project.assets.length,
+    max: MAX_ASSETS,
+    free:
+      freeMB > 0 && freeMB < 0.1
+        ? "<0.1"
+        : (Math.floor(freeMB * 10) / 10).toFixed(1),
+  });
+  function removePatterns(ids: Set<string>) {
+    apply((draft) => {
+      draft.assets = draft.assets.filter(
+        (item) =>
+          item.purpose === "picture" ||
+          !ids.has(item.id) ||
+          draft.layers.some((layer) => usesAsset(layer, item.id)),
+      );
+      for (const layer of draft.layers) {
+        if (
+          layer.kind === "dots" &&
+          layer.shape !== "custom" &&
+          layer.assetId &&
+          ids.has(layer.assetId)
+        ) {
+          delete layer.assetId;
+        }
+      }
+    });
+    setModal(null);
+  }
   const setLayer = (patch: Partial<Layer>) => {
     if (active) apply((p) => Object.assign(dotLayer(p, active!.id), patch));
   };
@@ -674,7 +760,14 @@ export function Workbench() {
       p.layers = p.layers.filter((layer) => layer.id !== id);
       removeUnusedPictures(p);
     });
-    if (current?.id === id) setFieldId(null);
+    if (current?.id === id) {
+      const index = project.layers.indexOf(current);
+      // Rows are displayed in reverse stacking order. Prefer the row below.
+      const neighbor = project.layers[index - 1] ?? project.layers[index + 1];
+      setSelected(neighbor?.id ?? "");
+      setFieldId(null);
+      setCompareField(null);
+    }
   };
   const reorderLayer = (id: string, delta: number) =>
     apply((p) => {
@@ -683,17 +776,34 @@ export function Workbench() {
       if (j >= 0 && j < p.layers.length)
         [p.layers[i], p.layers[j]] = [p.layers[j], p.layers[i]];
     });
+  const chooseToneSource = (fieldId?: string) => {
+    if (!active || busy) return;
+    if (project.layers.length >= 8) {
+      reportFailure({
+        key: "Remove a layer to make room for the source image.",
+      });
+      return;
+    }
+    pictureImport.current = { kind: "tone", layerId: active.id, fieldId };
+    pictureInput.current?.click();
+  };
   const addField = (kind: FieldKind) => {
     if (!active || active.fields.length >= 8) return;
     const f = field(kind);
     if (kind === "line" || kind === "point") {
+      setGuidesVisible(true);
       setTool({ layerId: active.id, field: f, started: false });
       if (compact) setCompactPanel(null);
       return;
     }
-    if (f.photo)
-      f.photo.pictureId =
-        project.layers.find((l) => l.kind === "image")?.id ?? "";
+    if (f.photo) {
+      const source = project.layers.find((l) => l.kind === "image");
+      if (!source) {
+        chooseToneSource();
+        return;
+      }
+      f.photo.pictureId = source.id;
+    }
     if (active.fields.length && kind !== "photo") {
       f.blend = "multiply";
       f.strength = 0.5;
@@ -787,15 +897,50 @@ export function Workbench() {
     }
   }
   const loadPicture = async (file: File) => {
-    const replacement = pictureReplace.current;
-    pictureReplace.current = null;
+    const request = pictureImport.current;
+    pictureImport.current = null;
+    const replacement = request?.kind === "replace" ? request : null;
     setBusy(true);
     try {
-      const a = await readPicture(file),
-        p = projectRef.current;
+      const p = projectRef.current;
+      const a = await readPicture(file);
+      if (projectRef.current !== p) {
+        throw Error("The project changed. Choose the image again.");
+      }
       if (!replacement && p.layers.length >= 8)
         throw Error("A project can contain up to 8 layers.");
       const l = pictureLayer(a, p);
+      if (request?.kind === "tone") {
+        // Add the hidden source and bind it in the same undo step.
+        l.visible = false;
+        const tone = field("photo");
+        apply((next) => {
+          const dots = dotLayer(next, request.layerId);
+          next.assets.push(a);
+          checkAssetBudget(next.assets);
+          next.layers.push(l);
+          if (request.fieldId === undefined) {
+            tone.photo!.pictureId = l.id;
+            dots.fields.push(tone);
+            return;
+          }
+          const target = dots.fields.find((f) => f.id === request.fieldId);
+          if (!target) {
+            throw Error("The project changed. Choose the image again.");
+          }
+          Object.assign(target, {
+            kind: "photo",
+            line: undefined,
+            point: undefined,
+            scale: Math.max(0.05, target.scale),
+            photo: { ...(target.photo ?? tone.photo), pictureId: l.id },
+          });
+        });
+        setSelected(request.layerId);
+        setFieldId(request.fieldId ?? tone.id);
+        revealInspector();
+        return;
+      }
       apply((next) => {
         next.assets.push(a);
         if (replacement) {
@@ -888,6 +1033,67 @@ export function Workbench() {
       setBusy(false);
     }
   };
+  function startPictureDrag(
+    event: React.PointerEvent<HTMLElement>,
+    update: (event: PointerEvent) => void,
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.isPrimary || cancelPictureDrag.current) return;
+    const element: HTMLElement = event.currentTarget;
+    const pointerId = event.pointerId;
+    workspace.current?.focus({ preventScroll: true });
+    element.setPointerCapture(pointerId);
+    cancelPictureDrag.current = () => finish(true);
+    begin();
+
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    function finish(cancelled: boolean) {
+      listeners.abort();
+      cancelPictureDrag.current = null;
+      if (element.hasPointerCapture(pointerId)) {
+        element.releasePointerCapture(pointerId);
+      }
+      if (cancelled) {
+        cancelEdit();
+      } else {
+        end();
+      }
+    }
+    function stop(e: PointerEvent) {
+      if (e.pointerId === pointerId) {
+        finish(e.type !== "pointerup");
+      }
+    }
+    element.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerId === pointerId) {
+          update(e);
+        }
+      },
+      options,
+    );
+    element.addEventListener("pointerup", stop, options);
+    element.addEventListener("pointercancel", stop, options);
+    // Capture loss is sent to the document if a resize handle is removed.
+    document.addEventListener("lostpointercapture", stop, {
+      ...options,
+      capture: true,
+    });
+    window.addEventListener("blur", () => finish(true), options);
+    window.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finish(true);
+        }
+      },
+      options,
+    );
+  }
   const startResize = (
     e: React.PointerEvent<HTMLButtonElement>,
     handle: ResizeHandle,
@@ -900,16 +1106,11 @@ export function Workbench() {
       e.button !== 0
     )
       return;
-    e.preventDefault();
-    e.stopPropagation();
-    begin();
-    const el = e.currentTarget,
-      initial = activePicture,
+    const initial = activePicture,
       asset = pictureAsset,
       start = { x: e.clientX, y: e.clientY },
       viewScale = displayScale;
-    el.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) =>
+    startPictureDrag(e, (ev) =>
       apply((p) => {
         const l = p.layers.find((l) => l.id === initial.id);
         if (l?.kind === "image")
@@ -924,35 +1125,8 @@ export function Workbench() {
               ev.shiftKey,
             ),
           );
-      });
-    const cleanup = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", finish);
-      el.removeEventListener("pointercancel", cancel);
-      el.removeEventListener("lostpointercapture", finish);
-      window.removeEventListener("keydown", key);
-    };
-    const finish = () => {
-      cleanup();
-      end();
-    };
-    const cancel = () => {
-      cleanup();
-      cancelEdit();
-      if (el.hasPointerCapture(e.pointerId))
-        el.releasePointerCapture(e.pointerId);
-    };
-    const key = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        cancel();
-      }
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", finish);
-    el.addEventListener("pointercancel", cancel);
-    el.addEventListener("lostpointercapture", finish);
-    window.addEventListener("keydown", key);
+      }),
+    );
   };
   const pointerStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
@@ -961,6 +1135,7 @@ export function Workbench() {
     if (
       e.button === 0 &&
       tool === "select" &&
+      guidesVisible &&
       activePicture?.visible &&
       !activePicture.locked &&
       pictureAsset &&
@@ -978,12 +1153,9 @@ export function Workbench() {
         Math.abs(localX) <= (pictureAsset.width * activePicture.scaleX) / 2 &&
         Math.abs(localY) <= (pictureAsset.height * activePicture.scaleY) / 2
       ) {
-        e.preventDefault();
-        begin();
-        el.setPointerCapture(e.pointerId);
         const initial = activePicture,
           start = { x: e.clientX, y: e.clientY };
-        const move = (ev: PointerEvent) =>
+        startPictureDrag(e, (ev) =>
           apply((p) => {
             const l = p.layers.find((l) => l.id === initial.id);
             if (l?.kind === "image") {
@@ -998,16 +1170,8 @@ export function Workbench() {
                 1000000,
               );
             }
-          });
-        const up = () => {
-          end();
-          el.removeEventListener("pointermove", move);
-          el.removeEventListener("pointerup", up);
-          el.removeEventListener("pointercancel", up);
-        };
-        el.addEventListener("pointermove", move);
-        el.addEventListener("pointerup", up);
-        el.addEventListener("pointercancel", up);
+          }),
+        );
         return;
       }
     }
@@ -1039,7 +1203,7 @@ export function Workbench() {
     );
   }
   return (
-    <EditContext.Provider value={{ begin, end }}>
+    <EditContext.Provider value={{ begin, end, cancel: cancelEdit }}>
       <div
         className="app"
         style={{ "--artwork-paper": project.background } as React.CSSProperties}
@@ -1080,6 +1244,8 @@ export function Workbench() {
           </div>
           <div className="header-actions">
             <FileMenu
+              manageAssets={(opener) => openDialog("assets", opener)}
+              assetUsage={assetUsage}
               onNew={() => replace(blank())}
               onOpen={() => projectInput.current?.click()}
               onSave={saveFile}
@@ -1243,7 +1409,7 @@ export function Workbench() {
                 disabled={busy || project.layers.length >= 8}
                 onChange={(e) => {
                   if (e.target.value === "image") {
-                    pictureReplace.current = null;
+                    pictureImport.current = null;
                     pictureInput.current?.click();
                   } else if (e.target.value === "pattern") {
                     requestRoll(e.currentTarget);
@@ -1264,6 +1430,17 @@ export function Workbench() {
                 </NativeSelectOption>
               </NativeSelect>
             </div>
+            {assetWarning && (
+              <Button
+                variant="outline"
+                size="content"
+                className="mb-2 w-full flex-col gap-0.5 px-1 py-2 text-xs"
+                onClick={(event) => openDialog("assets", event.currentTarget)}
+              >
+                {t("Manage assets")}
+                <span className="font-normal tabular-nums">{assetUsage}</span>
+              </Button>
+            )}
             <SelectionList
               className="layer-stack"
               label={t("Layers")}
@@ -1310,19 +1487,7 @@ export function Workbench() {
                           } as React.CSSProperties
                         }
                       >
-                        {l.kind === "image" ? (
-                          <img
-                            alt=""
-                            src={
-                              project.assets.find((a) => a.id === l.assetId)
-                                ?.data
-                            }
-                          />
-                        ) : l.shape === "custom" ? (
-                          <div className="dot-pattern" />
-                        ) : (
-                          <PatternThumbnail shape={l.shape} />
-                        )}
+                        <LayerThumbnail layer={l} project={project} />
                       </div>
                       <div className="layer-info">
                         <strong>{localizedName(l)}</strong>
@@ -1499,7 +1664,7 @@ export function Workbench() {
                     <NativeSelect
                       aria-label={t("Add field")}
                       value=""
-                      disabled={active.fields.length >= 8}
+                      disabled={busy || active.fields.length >= 8}
                       onChange={(e) => addField(e.target.value as FieldKind)}
                     >
                       <NativeSelectOption value="" disabled>
@@ -1558,7 +1723,7 @@ export function Workbench() {
                 style={{ width: displayWidth, height: displayHeight }}
               >
                 <canvas ref={canvas} aria-label={t("Live artwork preview")} />
-                {!compact && (
+                {!compact && guidesVisible && (
                   <ArtboardRulers
                     width={project.width}
                     height={project.height}
@@ -1574,7 +1739,7 @@ export function Workbench() {
                     scale={displayScale}
                   />
                 )}
-                {activePicture?.visible && pictureAsset && (
+                {guidesVisible && activePicture?.visible && pictureAsset && (
                   <div className="image-selection-clip">
                     <div
                       className={
@@ -1656,7 +1821,8 @@ export function Workbench() {
                     </div>
                   </div>
                 )}
-                {canvasField &&
+                {guidesVisible &&
+                  canvasField &&
                   (canvasField.kind === "line" ||
                     canvasField.kind === "point") &&
                   tool !== "pan" && (
@@ -1688,7 +1854,8 @@ export function Workbench() {
                       }}
                     />
                   )}
-                {active &&
+                {guidesVisible &&
+                  active &&
                   tool === "select" &&
                   (activeField
                     ? ["radial", "rings"].includes(activeField.kind)
@@ -1781,18 +1948,27 @@ export function Workbench() {
                 orientation="vertical"
                 className="mx-1 data-[orientation=vertical]:h-[18px]"
               />
-              {photoField && compareSource && compareAsset && (
+              <div className="canvas-view-options">
                 <ToolButton
-                  className="compare-tool"
-                  title={t("Compare source")}
-                  pressed={comparing}
-                  onClick={() =>
-                    setCompareField(comparing ? null : photoField.id)
-                  }
+                  title={t(guidesVisible ? "Hide guides" : "Show guides")}
+                  disabled={!!placement}
+                  onClick={() => setGuidesVisible(!guidesVisible)}
                 >
-                  <Columns2 size={17} />
+                  {guidesVisible ? <Scan size={17} /> : <EyeOff size={17} />}
                 </ToolButton>
-              )}
+                {photoField && compareSource && compareAsset && (
+                  <ToolButton
+                    className="compare-tool"
+                    title={t("Compare source")}
+                    pressed={comparing}
+                    onClick={() =>
+                      setCompareField(comparing ? null : photoField.id)
+                    }
+                  >
+                    <Columns2 size={17} />
+                  </ToolButton>
+                )}
+              </div>
               <ToolButton
                 title={t("Zoom out")}
                 onClick={() => setZoom((z) => Math.max(0.25, z / 1.25))}
@@ -2024,7 +2200,8 @@ export function Workbench() {
                           }}
                           busy={busy}
                           replace={(sizing) => {
-                            pictureReplace.current = {
+                            pictureImport.current = {
+                              kind: "replace",
                               layerId: activePicture.id,
                               sizing,
                             };
@@ -2038,6 +2215,9 @@ export function Workbench() {
                         project={project}
                         active={active}
                         activeField={activeField}
+                        chooseToneSource={() =>
+                          chooseToneSource(activeField.id)
+                        }
                         setField={setField}
                         setFieldId={setFieldId}
                         deleteField={deleteField}
@@ -2156,7 +2336,12 @@ export function Workbench() {
           accept=".png,.jpg,.jpeg,.webp"
           hidden
           onChange={(e) => {
-            if (e.target.files?.[0]) void loadPicture(e.target.files[0]);
+            const file = e.target.files?.[0];
+            if (file) {
+              void loadPicture(file);
+            } else {
+              pictureImport.current = null;
+            }
             e.target.value = "";
           }}
         />
@@ -2183,7 +2368,22 @@ export function Workbench() {
         )}
         {modal && (
           <React.Suspense>
-            {modal === "pattern" ? (
+            {modal === "assets" ? (
+              <AssetDialog
+                project={project}
+                usage={assetUsage}
+                onClose={() => setModal(null)}
+                restoreFocus={() => {
+                  const opener = dialogOpener.current;
+                  if (opener?.isConnected) {
+                    opener.focus();
+                  } else {
+                    workspace.current?.focus();
+                  }
+                }}
+                remove={removePatterns}
+              />
+            ) : modal === "pattern" ? (
               randomLayer && (
                 <PatternDialog
                   name={localizedName(randomLayer)}
@@ -2203,9 +2403,9 @@ export function Workbench() {
                 project={project}
                 count={count}
                 busy={busy}
-                invalidGeometry={
-                  geometryResult.pending || !!geometryResult.error
-                }
+                geometry={geometryResult.geometry}
+                geometryPending={geometryResult.pending}
+                geometryError={geometryResult.error}
                 notice={notice}
                 pngScale={pngScale}
                 setPngScale={setPngScale}

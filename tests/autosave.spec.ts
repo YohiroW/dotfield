@@ -50,6 +50,36 @@ test("failed restoration preserves the record until explicit replacement", async
   expect((await local(page)).name).toBe("Work in progress");
 });
 
+test("concurrent writers cannot both replace the same autosave revision", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await saved(page);
+  const outcome = await page.evaluate(async () => {
+    const storage = await import("/src/storage.ts" as string);
+    const { project, revision } = await storage.loadAutosave();
+    const names = ["First writer", "Second writer"];
+    const writes = await Promise.allSettled(
+      names.map((name) => storage.saveLocal({ ...project, name }, revision)),
+    );
+    const after = await storage.loadAutosave();
+    return {
+      conflicts: writes.filter(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason instanceof storage.AutosaveConflict,
+      ).length,
+      winner:
+        names[writes.findIndex((result) => result.status === "fulfilled")],
+      savedName: after.project.name,
+      revisions: after.revision - revision,
+    };
+  });
+  expect(outcome.conflicts).toBe(1);
+  expect(outcome.revisions).toBe(1);
+  expect(outcome.savedName).toBe(outcome.winner);
+});
+
 test("a stale tab can download its edits without overwriting the saved tab", async ({
   page,
   context,

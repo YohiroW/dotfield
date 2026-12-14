@@ -1,17 +1,14 @@
 import { InspectorSection } from "./navigation";
 import { CoordinateParameter } from "./coordinate-parameter";
 import { ControllerInspector } from "./controller-inspector";
-import { useContext } from "react";
 import { t } from "@/i18n";
-import { clamp } from "@/engine";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  EditContext,
   NumericParameter,
   OptionField,
+  ParameterInput,
   ToolButton,
 } from "./controls";
 import {
@@ -31,6 +28,7 @@ export function FieldInspector({
   active,
   project,
   activeField,
+  chooseToneSource,
   setField,
   setFieldId,
   deleteField,
@@ -40,13 +38,13 @@ export function FieldInspector({
   active: Layer;
   project: Project;
   activeField: Field;
+  chooseToneSource: () => void;
   setField: (patch: Partial<Field>) => void;
   setFieldId: (id: string | null) => void;
   deleteField: (id: string) => void;
   reorderField: (id: string, delta: number) => void;
   apply: (edit: (draft: Project) => void) => void;
 }) {
-  const { begin, end } = useContext(EditContext);
   const local = localController(activeField);
   const peers = active.fields.filter((f) => !!localController(f) === !!local);
   return (
@@ -54,6 +52,7 @@ export function FieldInspector({
       <ControllerInspector
         field={activeField}
         project={project}
+        chooseToneSource={chooseToneSource}
         change={setField}
       />
       <InspectorSection title={t("Field settings")} defaultOpen={!local}>
@@ -62,9 +61,14 @@ export function FieldInspector({
           value={activeField.kind}
           onChange={(v) => {
             const defaults = field(v as FieldKind);
-            if (defaults.photo)
-              defaults.photo.pictureId =
-                project.layers.find((l) => l.kind === "image")?.id ?? "";
+            if (defaults.photo) {
+              const source = project.layers.find((l) => l.kind === "image");
+              if (!source) {
+                chooseToneSource();
+                return;
+              }
+              defaults.photo.pictureId = source.id;
+            }
             setField({
               kind: defaults.kind,
               line: defaults.line,
@@ -214,19 +218,14 @@ export function FieldInspector({
               />
               <Label className="select-row">
                 <span>{t("Seed")}</span>
-                <Input
-                  aria-label={t("Noise seed")}
-                  type="number"
+                <ParameterInput
+                  label={t("Noise seed")}
                   min={0}
                   max={2147483647}
                   value={activeField.seed}
-                  onFocus={begin}
-                  onBlur={end}
-                  onChange={(e) =>
-                    setField({
-                      seed: Math.round(clamp(+e.target.value, 0, 2147483647)),
-                    })
-                  }
+                  step={1}
+                  integer
+                  onChange={(seed) => setField({ seed })}
                 />
               </Label>
               <Button

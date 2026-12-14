@@ -1,4 +1,5 @@
 import { InspectorSection } from "./navigation";
+import { Button } from "@/components/ui/button";
 import { CoordinateParameter } from "./coordinate-parameter";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -15,10 +16,12 @@ import { NumericParameter, OptionField } from "./controls";
 export function ControllerInspector({
   field,
   project,
+  chooseToneSource,
   change,
 }: {
   field: Field;
   project: Project;
+  chooseToneSource: () => void;
   change: (patch: Partial<Field>) => void;
 }) {
   if (field.kind === "photo" && field.photo) {
@@ -38,10 +41,19 @@ export function ControllerInspector({
           }}
           onChange={(pictureId) => change({ photo: { ...photo, pictureId } })}
         />
-        {!images.length && (
-          <p className="control-hint">
-            {t("Add an image layer to sample its tones.")}
-          </p>
+        {(!photo.pictureId || missing) && (
+          <>
+            <p className="control-hint">
+              {t("This field is skipped until you choose an image.")}
+            </p>
+            <Button
+              variant="outline"
+              className="mt-2 w-full"
+              onClick={chooseToneSource}
+            >
+              {t("Import source image…")}
+            </Button>
+          </>
         )}
         <OptionField
           label={t("Sample channel")}

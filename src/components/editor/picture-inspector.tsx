@@ -1,9 +1,7 @@
-import React from "react";
 import { ChevronDown, Upload } from "lucide-react";
 import { t } from "@/i18n";
 import { type Asset, type PictureLayer, type Project } from "@/model";
-import { clamp } from "@/engine";
-import { EditContext, NumericParameter, OptionField } from "./controls";
+import { NumericParameter, OptionField, ParameterInput } from "./controls";
 import { InspectorSection } from "./navigation";
 import type { ReplacementSizing } from "@/picture-transform";
 import {
@@ -14,7 +12,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 export function PictureInspector({
   layer: l,
@@ -33,7 +30,6 @@ export function PictureInspector({
   replace: (sizing: ReplacementSizing) => void;
   busy: boolean;
 }) {
-  const { begin, end } = React.useContext(EditContext);
   return (
     <>
       <InspectorSection title={t("Image")} defaultOpen>
@@ -100,25 +96,16 @@ export function PictureInspector({
             {(["x", "y"] as const).map((key) => (
               <Label key={key}>
                 <span>{key.toUpperCase()}</span>
-                <Input
-                  aria-label={t("Image center {axis}", {
+                <ParameterInput
+                  label={t("Image center {axis}", {
                     axis: key.toUpperCase(),
                   })}
-                  type="number"
-                  value={+l[key].toFixed(2)}
+                  value={l[key]}
                   min={-1000000}
                   max={1000000}
-                  onFocus={begin}
-                  onBlur={end}
-                  onChange={(e) => {
-                    if (
-                      e.target.value !== "" &&
-                      Number.isFinite(e.target.valueAsNumber)
-                    )
-                      change({
-                        [key]: clamp(e.target.valueAsNumber, -1000000, 1000000),
-                      });
-                  }}
+                  step={0.01}
+                  precision={2}
+                  onChange={(value) => change({ [key]: value })}
                 />
               </Label>
             ))}
@@ -146,32 +133,20 @@ export function PictureInspector({
             {(["width", "height"] as const).map((axis, i) => (
               <Label key={axis}>
                 <span>{i ? t("H") : t("W")}</span>
-                <Input
-                  aria-label={i ? t("Image height") : t("Image width")}
-                  type="number"
-                  value={+(asset[axis] * (i ? l.scaleY : l.scaleX)).toFixed(2)}
+                <ParameterInput
+                  label={i ? t("Image height") : t("Image width")}
+                  value={asset[axis] * (i ? l.scaleY : l.scaleX)}
                   min={Math.max(0.5, asset[axis] * 0.0001)}
                   max={Math.min(1000000, asset[axis] * 10000)}
                   step={1}
-                  onFocus={begin}
-                  onBlur={end}
-                  onChange={(e) => {
-                    if (
-                      e.target.value !== "" &&
-                      Number.isFinite(e.target.valueAsNumber)
-                    ) {
-                      const size = clamp(
-                        e.target.valueAsNumber,
-                        Math.max(0.5, asset[axis] * 0.0001),
-                        Math.min(1000000, asset[axis] * 10000),
-                      );
-                      change(
-                        i
-                          ? { scaleY: size / asset.height }
-                          : { scaleX: size / asset.width },
-                      );
-                    }
-                  }}
+                  precision={2}
+                  onChange={(size) =>
+                    change(
+                      i
+                        ? { scaleY: size / asset.height }
+                        : { scaleX: size / asset.width },
+                    )
+                  }
                 />
               </Label>
             ))}

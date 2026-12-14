@@ -27,10 +27,11 @@ export function CanvasInspector({
                 min={64}
                 max={MAX_CANVAS_SIZE}
                 step={1}
+                integer
                 value={project[key]}
                 onChange={(value) =>
                   apply((p) => {
-                    p[key] = Math.round(value);
+                    p[key] = value;
                   })
                 }
               />

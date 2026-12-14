@@ -23,19 +23,25 @@ export function CoordinateParameter({
   unit?: string;
   onChange: (axis: Axis, value: number) => void;
 }) {
-  const { begin, end } = useContext(EditContext);
+  const { begin, end, cancel } = useContext(EditContext);
   const drag = useRef<{
     pointerId: number;
     startX: number;
-    startValue?: number;
-    finish?: () => void;
+    edit?: {
+      startValue: number;
+      lower: number;
+      upper: number;
+      lastValue: number;
+      finish: (abort?: boolean) => void;
+    };
   } | null>(null);
 
-  function finishDrag() {
-    drag.current?.finish?.();
+  function finishDrag(abort = false) {
+    const edit = drag.current?.edit;
     drag.current = null;
+    edit?.finish(abort || edit.startValue === edit.lastValue);
   }
-  useEffect(() => finishDrag, []);
+  useEffect(() => () => finishDrag(true), []);
 
   return (
     <div
@@ -74,19 +80,35 @@ export function CoordinateParameter({
                   const gesture = drag.current;
                   if (!gesture || gesture.pointerId !== event.pointerId) return;
                   const delta = Math.round(event.clientX - gesture.startX);
-                  if (gesture.startValue === undefined) {
+                  if (!gesture.edit) {
                     if (delta === 0) return;
-                    gesture.startValue = value[axis];
-                    gesture.finish = end;
+                    gesture.edit = {
+                      startValue: value[axis],
+                      lastValue: value[axis],
+                      lower,
+                      upper,
+                      finish: (abort) => {
+                        if (abort) cancel();
+                        else end();
+                      },
+                    };
                     begin();
                   }
-                  onChange(
-                    axis,
-                    clamp(gesture.startValue + delta * step, lower, upper),
+                  const edit = gesture.edit;
+                  const next = clamp(
+                    edit.startValue + delta * step,
+                    edit.lower,
+                    edit.upper,
                   );
+                  edit.lastValue = next;
+                  onChange(axis, next);
+                }}
+                onPointerUp={(event) => {
+                  if (drag.current?.pointerId === event.pointerId) finishDrag();
                 }}
                 onLostPointerCapture={(event) => {
-                  if (drag.current?.pointerId === event.pointerId) finishDrag();
+                  if (drag.current?.pointerId === event.pointerId)
+                    finishDrag(true);
                 }}
               >
                 {axisName}

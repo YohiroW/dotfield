@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { Layer, Project } from "@/model";
-import {
-  generate,
-  estimate,
-  MAX_CANDIDATE_CELLS,
-  type Geometry,
-} from "@/engine";
-import { prepareProjectPhotoSamplers, type PixelCache } from "@/photo-sampling";
+import type { Project } from "@/model";
+import type { Geometry } from "@/engine";
+import type { PixelCache } from "@/photo-sampling";
+import { buildArtworkGeometry } from "./artwork-geometry";
 
 export function useArtworkGeometry(project: Project) {
-  const cache = useRef(new Map<string, Geometry>());
+  const cache = useRef<
+    Awaited<ReturnType<typeof buildArtworkGeometry>>["cache"]
+  >(new Map());
   const pixels = useRef<PixelCache>(new Map());
   const [result, setResult] = useState<{
     project?: Project;
@@ -18,53 +16,15 @@ export function useArtworkGeometry(project: Project) {
   }>({ geometry: [], error: "" });
   useEffect(() => {
     let cancelled = false;
-    async function build() {
-      if (estimate(project) > MAX_CANDIDATE_CELLS)
-        throw Error(
-          "Over 50,000 candidate cells. Increase spacing or hide some layers.",
-        );
-      const layers = project.layers.filter(
-        (l): l is Layer => l.kind === "dots" && l.visible,
-      );
-      const photos = await prepareProjectPhotoSamplers(project, pixels.current);
-      if (cancelled) return;
-      const nextCache = new Map<string, Geometry>();
-      const geometry: Geometry[] = [];
-      for (const l of layers) {
-        // Photo geometry also depends on the linked source's data and placement.
-        const imageDriven = l.fields.some(
-          (f) => f.enabled && f.kind === "photo",
-        );
-        const key = JSON.stringify([
-          project.width,
-          project.height,
-          l.grid,
-          l.spiral,
-          l.radialRadius,
-          l.spacing,
-          l.angle,
-          l.rotation,
-          l.offsetX,
-          l.offsetY,
-          l.min,
-          l.max,
-          l.gamma,
-          l.fields,
-          l.jitter,
-        ]);
-        const prior = imageDriven ? undefined : cache.current.get(key);
-        const g = prior
-          ? { layer: l, points: prior.points }
-          : generate({ ...project, layers: [l] }, photos)[0];
-        if (!imageDriven) nextCache.set(key, g);
-        geometry.push(g);
-      }
-      cache.current = nextCache;
-      setResult({ project, geometry, error: "" });
-    }
-    build().catch((e) => {
-      if (!cancelled) setResult({ project, geometry: [], error: e.message });
-    });
+    buildArtworkGeometry(project, cache.current, pixels.current)
+      .then((next) => {
+        if (cancelled) return;
+        cache.current = next.cache;
+        setResult({ project, geometry: next.geometry, error: "" });
+      })
+      .catch((e) => {
+        if (!cancelled) setResult({ project, geometry: [], error: e.message });
+      });
     return () => {
       cancelled = true;
     };

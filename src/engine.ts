@@ -32,7 +32,7 @@ export function sampler(
   p: Pick<Project, "width" | "height">,
   photos?: ReadonlyMap<string, Sampler>,
 ): (x: number, y: number) => number | null {
-  if (f.kind === "photo") return photos?.get(f.id) ?? (() => 0);
+  if (f.kind === "photo") return photos?.get(f.id) ?? (() => null);
   if (f.kind === "line" || f.kind === "point") {
     const segment = f.kind === "line" ? f.line : undefined;
     const ax = f.x * p.width,
@@ -98,13 +98,22 @@ export function sampler(
 const rotates = (f: Field) =>
   f.kind === "line" && f.line?.target === "rotation";
 
+function isBaseField(f: Field, photos?: ReadonlyMap<string, Sampler>) {
+  return (
+    f.enabled &&
+    !rotates(f) &&
+    !localController(f) &&
+    (f.kind !== "photo" || photos?.has(f.id))
+  );
+}
+
 export function layerSampler(
   l: Layer,
   p: Project,
   photos?: ReadonlyMap<string, Sampler>,
 ) {
   const fs = l.fields
-    .filter((f) => f.enabled && !rotates(f) && !localController(f))
+    .filter((f) => isBaseField(f, photos))
     .map((f) => ({ f, fn: sampler(f, p, photos) }));
   return (x: number, y: number) => {
     let t: number | undefined;
@@ -333,9 +342,7 @@ export function generate(
             ? [{ control, strength: f.strength, weight: sampler(f, p) }]
             : [];
         }),
-        hasBase = l.fields.some(
-          (f) => f.enabled && !rotates(f) && !localController(f),
-        ),
+        hasBase = l.fields.some((f) => isBaseField(f, photos)),
         points: Instance[] = [];
       if (!hasBase && !locals.some(({ control }) => control.target === "size"))
         return { layer: l, points };

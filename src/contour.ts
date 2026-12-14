@@ -1,3 +1,4 @@
+import { assetVersion } from "./asset-version";
 import { maxDotDiameter } from "./model";
 import type { Project, Layer, PictureLayer } from "./model";
 import type { Geometry } from "./engine";
@@ -78,7 +79,7 @@ async function prepareDistance(p: Project, l: Layer) {
     l.attachment!.spread + l.attachment!.feather + maxDotDiameter(l) * 2,
   );
   const key = JSON.stringify([
-    a.data,
+    assetVersion(a),
     p.width,
     p.height,
     position.x,

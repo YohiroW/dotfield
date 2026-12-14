@@ -4,6 +4,19 @@ import { generate, layerSampler, sampler } from "./engine";
 import { photoSampler } from "./photo-sampling";
 
 describe("local line and photo fields", () => {
+  it("skips unbound photo fields, even with a nonzero minimum size", () => {
+    const p = blank();
+    const dots = p.layers[0];
+    const tone = field("photo");
+    const uniform = field("uniform");
+    dots.fields = [uniform, tone];
+    const sample = layerSampler(dots, p);
+    expect(sample(0, 0)).toBe(1);
+    expect(layerSampler(dots, p, new Map([[tone.id, () => 0]]))(0, 0)).toBe(0);
+    dots.fields = [tone];
+    dots.min = 4;
+    expect(generate(p)[0].points).toHaveLength(0);
+  });
   it("falls off by distance to the finite line in artboard pixels", () => {
     const f = field("line");
     f.scale = 0.2;

@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { t, useLocale } from "@/i18n";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { errorMessage, localizedName, t, useLocale } from "@/i18n";
 import { presets, type Project } from "@/model";
+import { presetNames } from "@/presets/catalog";
+import type { Geometry } from "@/engine";
+import { paint } from "@/render";
 import { ArrowLeft, Download, X } from "lucide-react";
 import { Dialog, DialogTitle, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -18,7 +21,9 @@ export default function ArtworkDialog({
   project,
   count,
   busy,
-  invalidGeometry,
+  geometry,
+  geometryPending,
+  geometryError,
   notice,
   pngScale,
   setPngScale,
@@ -31,7 +36,9 @@ export default function ArtworkDialog({
   project: Project;
   count: number;
   busy: boolean;
-  invalidGeometry: boolean;
+  geometry: Geometry[];
+  geometryPending: boolean;
+  geometryError: string;
   notice: Notice | null;
   pngScale: number;
   setPngScale: (scale: number) => void;
@@ -48,6 +55,12 @@ export default function ArtworkDialog({
     project.width * scale <= 8192 &&
     project.height * scale <= 8192 &&
     project.width * project.height * scale * scale <= 16000000;
+  const invalidGeometry = geometryPending || Boolean(geometryError);
+  const blocked = geometryError ? errorMessage(geometryError) : null;
+  const excluded = project.layers.filter(
+    (layer) =>
+      !layer.visible || (layer.kind === "image" && !layer.exportEnabled),
+  );
 
   return (
     <Dialog
@@ -90,7 +103,10 @@ export default function ArtworkDialog({
               {modal === "presets"
                 ? previewIndex === null
                   ? t("Choose a preset")
-                  : t("Preview preset {number}", { number: previewIndex + 1 })
+                  : t("Preview preset {number} · {name}", {
+                      number: previewIndex + 1,
+                      name: t(presetNames[previewIndex]),
+                    })
                 : t("Export artwork")}
             </DialogTitle>
           </div>
@@ -131,7 +147,10 @@ export default function ArtworkDialog({
                   size="content"
                   className="preset-card"
                   key={i}
-                  aria-label={t("Preview preset {number}", { number: i + 1 })}
+                  aria-label={t("Preview preset {number} · {name}", {
+                    number: i + 1,
+                    name: t(presetNames[i]),
+                  })}
                   onClick={(event) => {
                     selectedCard.current = event.currentTarget;
                     setPreviewIndex(i);
@@ -144,6 +163,33 @@ export default function ArtworkDialog({
           </>
         ) : (
           <>
+            {blocked && (
+              <EditorNotice
+                notice={{ ...blocked, kind: "error" }}
+                className="dialog-notice"
+              />
+            )}
+            {geometryPending && !blocked && (
+              <p role="status" className="modal-description">
+                {t("Preparing artwork…")}
+              </p>
+            )}
+            {!invalidGeometry && (
+              <ExportPreview project={project} geometry={geometry} />
+            )}
+            {excluded.length > 0 && (
+              <div className="modal-description wrap-anywhere">
+                <strong>{t("Excluded from SVG and PNG")}</strong>
+                <ul className="list-disc ps-5">
+                  {excluded.map((layer) => (
+                    <li key={layer.id}>
+                      {localizedName(layer, locale)} ·{" "}
+                      {t(layer.visible ? "Export disabled" : "Hidden")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="export-info">
               <div>
                 <span>{t("Canvas size")}</span>
@@ -215,6 +261,15 @@ export default function ArtworkDialog({
                 ))}
               </ToggleGroup>
               <small>{t("Up to 8,192 px per side and 16 megapixels")}</small>
+              {!canPng(pngScale) && (
+                <small role="status">
+                  {t(
+                    canPng(1)
+                      ? "Choose a lower PNG scale."
+                      : "Reduce the canvas size to export a PNG.",
+                  )}
+                </small>
+              )}
             </div>
             <Button
               variant="ghost"
@@ -248,5 +303,71 @@ export default function ArtworkDialog({
         {notice && <EditorNotice notice={notice} className="dialog-notice" />}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ExportPreview({
+  project,
+  geometry,
+}: {
+  project: Project;
+  geometry: Geometry[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<"pending" | "ready" | "error">(
+    "pending",
+  );
+  const preview = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const scale = Math.min(1, 480 / project.width, 240 / project.height);
+    const width = Math.max(1, Math.round(project.width * scale));
+    const height = Math.max(1, Math.round(project.height * scale));
+    const canvas = document.createElement("canvas");
+    setStatus("pending");
+    paint(canvas, project, geometry, width, height, true)
+      .then(() => {
+        const target = preview.current;
+        if (!active || !target) return;
+        target.width = width;
+        target.height = height;
+        target.getContext("2d")!.drawImage(canvas, 0, 0);
+        setStatus("ready");
+      })
+      .catch(() => {
+        if (active) setStatus("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, project, geometry]);
+
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer pt-3 pb-2 text-sm font-medium">
+        {t("Export preview")}
+      </summary>
+      {open && (
+        <>
+          <canvas
+            ref={preview}
+            hidden={status !== "ready"}
+            role="img"
+            aria-label={t("Export preview")}
+            className="checker mx-auto mt-2 max-w-full"
+          />
+          {status !== "ready" && (
+            <p role="status" className="modal-description">
+              {t(
+                status === "pending"
+                  ? "Preparing artwork…"
+                  : "Could not render the export preview.",
+              )}
+            </p>
+          )}
+        </>
+      )}
+    </details>
   );
 }

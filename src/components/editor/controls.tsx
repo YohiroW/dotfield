@@ -54,6 +54,7 @@ export function ToolButton({
 export const EditContext = React.createContext({
   begin: () => {},
   end: () => {},
+  cancel: () => {},
 });
 export function ParameterInput({
   id,
@@ -62,6 +63,8 @@ export function ParameterInput({
   min,
   max,
   step,
+  integer = false,
+  precision = 3,
   disabled,
   onChange,
 }: {
@@ -71,11 +74,18 @@ export function ParameterInput({
   min: number;
   max: number;
   step: number;
+  integer?: boolean;
+  precision?: number;
   disabled?: boolean;
   onChange: (value: number) => void;
 }) {
-  const { begin, end } = React.useContext(EditContext);
+  const { begin, end, cancel } = React.useContext(EditContext);
   const [draft, setDraft] = useState<string | null>(null);
+  const edit = React.useRef<{ min: number; max: number; value: number } | null>(
+    null,
+  );
+  const bounds = edit.current ?? { min, max, value };
+  const normalize = (number: number) => (integer ? Math.round(number) : number);
 
   return (
     <Input
@@ -83,36 +93,52 @@ export function ParameterInput({
       disabled={disabled}
       aria-label={label}
       type="number"
-      value={draft ?? +value.toFixed(3)}
-      min={min}
-      max={max}
+      value={draft ?? +value.toFixed(precision)}
+      min={bounds.min}
+      max={bounds.max}
       step={step}
-      onFocus={begin}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.currentTarget.blur();
-        }
+      onFocus={() => {
+        edit.current = { min, max, value };
+        begin();
       }}
-      onBlur={() => {
-        if (
-          draft !== null &&
-          draft.trim() !== "" &&
-          Number.isFinite(Number(draft))
-        ) {
-          onChange(clamp(Number(draft), min, max));
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") {
+          edit.current = null;
+          cancel();
+        }
+        event.currentTarget.blur();
+      }}
+      onBlur={(event) => {
+        const session = edit.current;
+        edit.current = null;
+        if (session) {
+          const next = clamp(
+            normalize(event.currentTarget.valueAsNumber),
+            session.min,
+            session.max,
+          );
+          if (
+            draft === null ||
+            !Number.isFinite(next) ||
+            next === session.value
+          ) {
+            cancel();
+          } else {
+            onChange(next);
+            end();
+          }
         }
         setDraft(null);
-        end();
       }}
       onChange={(e) => {
         setDraft(e.target.value);
-        if (
-          e.target.value !== "" &&
-          Number.isFinite(e.target.valueAsNumber) &&
-          e.target.valueAsNumber >= min &&
-          e.target.valueAsNumber <= max
-        )
-          onChange(e.target.valueAsNumber);
+        const next = normalize(e.target.valueAsNumber);
+        if (Number.isFinite(next) && next >= bounds.min && next <= bounds.max) {
+          onChange(next);
+        }
       }}
     />
   );

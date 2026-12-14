@@ -14,22 +14,38 @@ import { shapeNames } from "./shapes";
 // A rotated grid can use half the largest canvas diagonal, even after a resize.
 const MAX_GRID_OFFSET = Math.ceil(MAX_CANVAS_SIZE / Math.SQRT2);
 export const MAX_PROJECT_BYTES = 64 * 1024 * 1024;
+export const MAX_ASSETS = 32;
+export const MAX_ASSET_BYTES = 48 * 1024 * 1024;
+
+const encodedSizes = new WeakMap<Asset, { data: string; bytes: number }>();
+
+export function assetBytes(asset: Asset) {
+  // SVG sanitization can replace the string during project validation.
+  const saved = encodedSizes.get(asset);
+  if (saved?.data === asset.data) return saved.bytes;
+  const bytes = new Blob([asset.data]).size;
+  encodedSizes.set(asset, { data: asset.data, bytes });
+  return bytes;
+}
+
+export function usesAsset(layer: Project["layers"][number], id: string) {
+  return (
+    (layer.kind === "image" || layer.shape === "custom") && layer.assetId === id
+  );
+}
 
 export function removeUnusedPictures(p: Project) {
   // Pattern assets are a reusable library. Photos belong to their referencing
   // layers, including hidden sources and shared copies. Undo owns its own list.
-  const referenced = new Set(
-    p.layers
-      .filter((l) => l.kind === "image" || l.shape === "custom")
-      .map((l) => l.assetId),
-  );
   p.assets = p.assets.filter(
-    (asset) => asset.purpose !== "picture" || referenced.has(asset.id),
+    (asset) =>
+      asset.purpose !== "picture" ||
+      p.layers.some((layer) => usesAsset(layer, asset.id)),
   );
 }
 
 export function checkAssetBudget(assets: Asset[]) {
-  if (assets.length > 32) {
+  if (assets.length > MAX_ASSETS) {
     throw Error("A project can contain up to 32 assets.");
   }
   let bytes = 0;
@@ -39,13 +55,13 @@ export function checkAssetBudget(assets: Asset[]) {
       "Asset name",
     );
     check(typeof asset.data === "string", "Asset size");
-    const size = new Blob([asset.data]).size;
+    const size = assetBytes(asset);
     check(
       size <= (asset.purpose === "picture" ? 32 : 8) * 1024 * 1024,
       "Asset size",
     );
     bytes += size;
-    if (bytes > 48 * 1024 * 1024) {
+    if (bytes > MAX_ASSET_BYTES) {
       throw Error(
         "Project assets exceed 48 MB. Resize the image before importing.",
       );

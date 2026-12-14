@@ -1,3 +1,4 @@
+import { assetVersion } from "./asset-version";
 import { loadImage } from "./assets";
 import { clamp } from "./engine";
 import type { Field, PhotoSettings, PictureLayer, Project } from "./model";
@@ -54,7 +55,7 @@ async function readPixels(data: string) {
   return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
-export type PixelCache = Map<string, Promise<ImageData>>;
+export type PixelCache = Map<number, Promise<ImageData>>;
 
 export function prepareProjectPhotoSamplers(
   project: Project,
@@ -73,7 +74,7 @@ export async function preparePhotoSamplers(
   fields: Field[],
   cache: PixelCache,
 ) {
-  const used = new Set<string>();
+  const used = new Set<number>();
   const samplers = new Map<string, (x: number, y: number) => number>();
   const pending = fields.map(async (field) => {
     const settings = field.photo!;
@@ -83,13 +84,14 @@ export async function preparePhotoSamplers(
     );
     const asset = project.assets.find((a) => a.id === source?.assetId);
     if (!source || !asset) return;
-    used.add(asset.data);
-    let pixels = cache.get(asset.data);
+    const version = assetVersion(asset);
+    used.add(version);
+    let pixels = cache.get(version);
     if (!pixels) {
       pixels = readPixels(asset.data);
-      cache.set(asset.data, pixels);
+      cache.set(version, pixels);
       pixels.catch(() => {
-        if (cache.get(asset.data) === pixels) cache.delete(asset.data);
+        if (cache.get(version) === pixels) cache.delete(version);
       });
     }
     samplers.set(

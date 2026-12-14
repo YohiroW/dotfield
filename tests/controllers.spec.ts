@@ -99,7 +99,10 @@ test("edits the one-sided preset and reopens its line settings", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "Presets", exact: true }).click();
   await page
-    .getByRole("button", { name: "Preview preset 11", exact: true })
+    .getByRole("button", {
+      name: "Preview preset 11 · Cobalt escarpment",
+      exact: true,
+    })
     .click();
   await page.getByRole("button", { name: "Apply preset" }).click();
   const edit = page.getByLabel("Edit Line controller", { exact: true });

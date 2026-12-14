@@ -1,22 +1,25 @@
+import { assetVersion } from "./asset-version";
 import { maxDotDiameter } from "./model";
 import { type Project, type Layer, type Asset } from "./model";
 import { type Geometry } from "./engine";
 import { assetImage, assetBox, loadImage } from "./assets";
 import { attachGeometry, attachmentPicture, contourPosition } from "./contour";
 import { polygons, polygonPoints } from "./shapes";
+// Identical image data must share a decoded image even across cloned projects.
+// Independent decodes can round semi-transparent mask edges differently.
 const pictures = new Map<string, Promise<HTMLImageElement>>();
-function picture(data: string) {
-  if (!pictures.has(data)) {
+function picture(asset: Asset) {
+  const data = asset.data;
+  let pending = pictures.get(data);
+  if (!pending) {
     if (pictures.size >= 16) pictures.delete(pictures.keys().next().value!);
-    pictures.set(
-      data,
-      loadImage(data).catch((e) => {
-        pictures.delete(data);
-        throw e;
-      }),
-    );
+    pending = loadImage(data);
+    pictures.set(data, pending);
+    pending.catch(() => {
+      if (pictures.get(data) === pending) pictures.delete(data);
+    });
   }
-  return pictures.get(data)!;
+  return pending;
 }
 const cache = new Map<string, HTMLCanvasElement>();
 async function stamp(a: Asset, color: string, resolution: number) {
@@ -25,7 +28,7 @@ async function stamp(a: Asset, color: string, resolution: number) {
       1,
       Math.min(8192, Math.ceil(resolution * (a.kind === "svg" ? 3 : 1))),
     ),
-    key = JSON.stringify([a.id, a.data, a.crop, color, side]);
+    key = JSON.stringify([assetVersion(a), color, side]);
   if (cache.has(key)) return cache.get(key)!;
   const im = await assetImage(a, color),
     c = document.createElement("canvas");
@@ -42,6 +45,50 @@ async function stamp(a: Asset, color: string, resolution: number) {
   cache.set(key, c);
   return c;
 }
+const paths = new WeakMap<
+  Geometry["points"],
+  {
+    shape: Layer["shape"];
+    rotation: number;
+    path: Path2D;
+  }
+>();
+
+function builtInPath(
+  shape: Exclude<Layer["shape"], "custom">,
+  layerRotation: number,
+  points: Geometry["points"],
+) {
+  const rotation = shape === "circle" ? 0 : layerRotation;
+  const cached = paths.get(points);
+  if (cached?.shape === shape && cached.rotation === rotation) {
+    return cached.path;
+  }
+  const path = new Path2D();
+  const vertices = shape === "circle" ? undefined : polygons[shape];
+  for (const pt of points) {
+    if (vertices) {
+      const angle = ((rotation + pt.rotation) * Math.PI) / 180;
+      const cos = pt.size * Math.cos(angle);
+      const sin = pt.size * Math.sin(angle);
+      for (let i = 0; i < vertices.length; i++) {
+        const [x, y] = vertices[i];
+        const xx = pt.x + x * cos - y * sin;
+        const yy = pt.y + x * sin + y * cos;
+        if (i === 0) path.moveTo(xx, yy);
+        else path.lineTo(xx, yy);
+      }
+      path.closePath();
+    } else {
+      const radius = pt.size / 2;
+      path.moveTo(pt.x + radius, pt.y);
+      path.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+    }
+  }
+  paths.set(points, { shape, rotation, path });
+  return path;
+}
+
 export async function paint(
   canvas: HTMLCanvasElement,
   p: Project,
@@ -72,7 +119,7 @@ export async function paint(
       if (forExport && !l.exportEnabled) continue;
       const a = p.assets.find((a) => a.id === l.assetId);
       if (!a) throw Error("Image asset is missing");
-      const im = await picture(a.data);
+      const im = await picture(a);
       ctx.save();
       ctx.setTransform(sx, 0, 0, sy, 0, 0);
       ctx.globalAlpha = l.opacity;
@@ -115,34 +162,13 @@ export async function paint(
         t.restore();
       }
     } else if (l.shape !== "custom") {
-      const vertices = l.shape === "circle" ? undefined : polygons[l.shape];
-      t.beginPath();
-      for (const pt of points) {
-        if (vertices) {
-          const angle = ((l.rotation + pt.rotation) * Math.PI) / 180;
-          const cos = pt.size * Math.cos(angle);
-          const sin = pt.size * Math.sin(angle);
-          for (let i = 0; i < vertices.length; i++) {
-            const [x, y] = vertices[i];
-            const xx = pt.x + x * cos - y * sin;
-            const yy = pt.y + x * sin + y * cos;
-            if (i === 0) t.moveTo(xx, yy);
-            else t.lineTo(xx, yy);
-          }
-          t.closePath();
-        } else {
-          const radius = pt.size / 2;
-          t.moveTo(pt.x + radius, pt.y);
-          t.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
-        }
-      }
-      t.fill();
+      t.fill(builtInPath(l.shape, l.rotation, points));
     }
     if (l.attachment?.mode === "inside") {
       const pic = attachmentPicture(p, l);
       const asset = p.assets.find((a) => a.id === pic?.assetId);
       if (pic && asset) {
-        const source = await picture(asset.data);
+        const source = await picture(asset);
         t.save();
         t.globalCompositeOperation = "destination-in";
         const position = contourPosition(pic, l);
@@ -182,7 +208,7 @@ async function alphaMask(asset: Asset) {
   canvas.width = asset.width;
   canvas.height = asset.height;
   const ctx = canvas.getContext("2d")!;
-  ctx.drawImage(await picture(asset.data), 0, 0);
+  ctx.drawImage(await picture(asset), 0, 0);
   ctx.globalCompositeOperation = "source-in";
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);

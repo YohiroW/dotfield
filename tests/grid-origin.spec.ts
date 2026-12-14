@@ -143,3 +143,69 @@ test("the rotated grid reaches the corner of a large canvas and survives resize 
   await expect(x).toHaveValue("-540");
   await expect(y).toHaveValue("960");
 });
+
+test("an offset beyond the resized canvas can fold back and commit a typed value", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  const x = page.getByLabel("Position offset X", { exact: true });
+  // At 45° this preset's vertical extent would keep 580 in bounds.
+  await page.getByLabel("Grid angle", { exact: true }).fill("0");
+  await x.fill("580");
+  await x.press("Enter");
+  await page.getByRole("tab", { name: "Canvas", exact: true }).click();
+  const width = page.getByLabel("Canvas width", { exact: true });
+  await width.fill("640");
+  await width.press("Enter");
+  await page.getByRole("tab", { name: "Selection", exact: true }).click();
+  await expect(x).toHaveAttribute("min", "-320");
+  await expect(x).toHaveAttribute("max", "580");
+
+  const scrubber = page
+    .getByRole("group", { name: "Position offset (px)", exact: true })
+    .locator(".coordinate-handle")
+    .first();
+  const start = await center(scrubber);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 50, start.y);
+  await expect(x).toHaveValue("530");
+  await page.mouse.move(start.x, start.y);
+  await expect(x).toHaveValue("580");
+  await page.mouse.up();
+
+  await x.selectText();
+  await x.pressSequentially("520");
+  await x.blur();
+  await expect(x).toHaveValue("520");
+  await expect(x).toHaveAttribute("max", "520");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(x).toHaveValue("580");
+});
+
+test("reset grid origin recovers an off-canvas handle and can be undone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  const angle = page.getByLabel("Grid angle", { exact: true });
+  await angle.fill("45");
+  await angle.press("Enter");
+  const x = page.getByLabel("Position offset X", { exact: true });
+  const y = page.getByLabel("Position offset Y", { exact: true });
+  await x.fill("800");
+  await y.fill("800");
+  await y.press("Enter");
+  const handle = page.getByRole("button", { name: "Move grid origin" });
+  const board = (await page.locator(".artboard").boundingBox())!;
+  expect((await center(handle)).y).toBeGreaterThan(board.y + board.height);
+
+  await page.getByRole("button", { name: "Reset grid origin" }).click();
+  await expect(x).toHaveValue("0");
+  await expect(y).toHaveValue("0");
+  expect((await center(handle)).y).toBeCloseTo(board.y + board.height / 2, 0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(x).toHaveValue("800");
+  await expect(y).toHaveValue("800");
+});
