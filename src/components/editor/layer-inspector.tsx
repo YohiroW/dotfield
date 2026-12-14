@@ -4,7 +4,7 @@ import { SelectionList } from "./selection-list";
 import { CoordinateParameter } from "./coordinate-parameter";
 import { useContext } from "react";
 import { t, localizedName } from "@/i18n";
-import { clamp } from "@/engine";
+import { clamp, gridOffsetBounds } from "@/engine";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,7 +17,6 @@ import {
   gridNames,
   type Asset,
   type Layer,
-  GRID_OFFSET_LIMIT,
   type Project,
 } from "@/model";
 import { Check, Plus, RotateCcw, Shuffle } from "lucide-react";
@@ -53,6 +52,7 @@ export function LayerInspector({
   const selectedAsset = active.shape === "custom" ? asset : undefined;
   const patternName = selectedAsset?.name || t(shapeNames[active.shape]);
   const rectangular = active.grid === "square" || active.grid === "hex";
+  const offsetBounds = gridOffsetBounds(active, project.width, project.height);
   return (
     <>
       <InspectorSection title={t("Pattern")} summary={patternName} defaultOpen>
@@ -216,8 +216,8 @@ export function LayerInspector({
         <CoordinateParameter
           label={t("Position offset")}
           value={{ x: active.offsetX, y: active.offsetY }}
-          min={-GRID_OFFSET_LIMIT}
-          max={GRID_OFFSET_LIMIT}
+          min={offsetBounds.min}
+          max={offsetBounds.max}
           unit="px"
           onChange={(axis, value) =>
             setLayer(axis === "x" ? { offsetX: value } : { offsetY: value })

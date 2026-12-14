@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EditContext, OptionField } from "./controls";
-import type { Project } from "@/model";
+import { MAX_CANVAS_SIZE, type Project } from "@/model";
 import { InspectorSection } from "./navigation";
 
 export function CanvasInspector({
@@ -27,14 +27,16 @@ export function CanvasInspector({
                 aria-label={i ? t("Canvas height") : t("Canvas width")}
                 type="number"
                 min={64}
-                max={4096}
+                max={MAX_CANVAS_SIZE}
                 value={project[key]}
                 onFocus={begin}
                 onBlur={end}
                 onChange={(e) => {
                   if (e.target.value)
                     apply((p) => {
-                      p[key] = Math.round(clamp(+e.target.value, 64, 4096));
+                      p[key] = Math.round(
+                        clamp(+e.target.value, 64, MAX_CANVAS_SIZE),
+                      );
                     });
                 }}
               />

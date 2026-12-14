@@ -1,7 +1,16 @@
 import { recipes, patternNames } from "./pattern-recipes";
-import { gridNames, defaultJitter, type Project } from "./model";
+import {
+  gridNames,
+  defaultJitter,
+  MAX_CANVAS_SIZE,
+  type Project,
+} from "./model";
 import { cleanSvg, loadImage } from "./assets";
 import { shapeNames } from "./shapes";
+
+// A rotated grid can use half the largest canvas diagonal, even after a resize.
+const MAX_GRID_OFFSET = Math.ceil(MAX_CANVAS_SIZE / Math.SQRT2);
+
 function db(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
     const r = indexedDB.open("halftone-studio", 1);
@@ -55,8 +64,8 @@ export async function validateProject(input: unknown): Promise<Project> {
     "Name",
   );
   check(
-    number(p.width, 64, 4096) &&
-      number(p.height, 64, 4096) &&
+    number(p.width, 64, MAX_CANVAS_SIZE) &&
+      number(p.height, 64, MAX_CANVAS_SIZE) &&
       Number.isInteger(p.width) &&
       Number.isInteger(p.height),
     "Canvas size",
@@ -278,8 +287,8 @@ export async function validateProject(input: unknown): Promise<Project> {
     for (const [key, min, max] of [
       ["spacing", 4, 200],
       ["angle", -180, 180],
-      ["offsetX", -2000, 2000],
-      ["offsetY", -2000, 2000],
+      ["offsetX", -MAX_GRID_OFFSET, MAX_GRID_OFFSET],
+      ["offsetY", -MAX_GRID_OFFSET, MAX_GRID_OFFSET],
       ["min", 0, 400],
       ["max", 0, 400],
       ["rotation", -180, 180],

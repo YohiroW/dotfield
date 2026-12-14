@@ -146,22 +146,36 @@ export interface Geometry {
   layer: Layer;
   points: Instance[];
 }
+
+function artboardInGrid(layer: Layer, width: number, height: number) {
+  // Only rectangular lattices rotate the offset axes with the grid.
+  const angle =
+    layer.grid === "square" || layer.grid === "hex"
+      ? (layer.angle * Math.PI) / 180
+      : 0;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  // Project the centered artboard onto each axis to include all four corners.
+  const halfWidth = (width * Math.abs(c) + height * Math.abs(s)) / 2;
+  const halfHeight = (width * Math.abs(s) + height * Math.abs(c)) / 2;
+  return { c, s, halfWidth, halfHeight };
+}
+
+export function gridOffsetBounds(layer: Layer, width: number, height: number) {
+  const { c, s, halfWidth, halfHeight } = artboardInGrid(layer, width, height);
+  const x = Math.round(halfWidth);
+  const y = Math.round(halfHeight);
+  // Keep imported offsets and offsets left outside by a resize editable without a jump.
+  return {
+    c,
+    s,
+    min: { x: Math.min(-x, layer.offsetX), y: Math.min(-y, layer.offsetY) },
+    max: { x: Math.max(x, layer.offsetX), y: Math.max(y, layer.offsetY) },
+  };
+}
+
 function bounds(l: Layer, p: Project) {
-  const a = (l.angle * Math.PI) / 180,
-    c = Math.cos(a),
-    s = Math.sin(a),
-    cx = p.width / 2,
-    cy = p.height / 2;
-  const q = [
-    [0, 0],
-    [p.width, 0],
-    [0, p.height],
-    [p.width, p.height],
-  ].map(([x, y]) => {
-    x -= cx;
-    y -= cy;
-    return [x * c + y * s, -x * s + y * c];
-  });
+  const { c, s, halfWidth, halfHeight } = artboardInGrid(l, p.width, p.height);
   const jitter = l.jitter?.enabled ? l.jitter : null;
   const pad =
       (maxDotDiameter(l) * (1 + (jitter?.size ?? 0)) * Math.SQRT2) / 2 +
@@ -170,20 +184,13 @@ function bounds(l: Layer, p: Project) {
   return {
     c,
     s,
-    cx,
-    cy,
+    cx: p.width / 2,
+    cy: p.height / 2,
     dy,
-    i0:
-      Math.floor(
-        (Math.min(...q.map((a) => a[0])) - pad - l.offsetX) / l.spacing,
-      ) - 1,
-    i1:
-      Math.ceil(
-        (Math.max(...q.map((a) => a[0])) + pad - l.offsetX) / l.spacing,
-      ) + 1,
-    j0:
-      Math.floor((Math.min(...q.map((a) => a[1])) - pad - l.offsetY) / dy) - 1,
-    j1: Math.ceil((Math.max(...q.map((a) => a[1])) + pad - l.offsetY) / dy) + 1,
+    i0: Math.floor((-halfWidth - pad - l.offsetX) / l.spacing) - 1,
+    i1: Math.ceil((halfWidth + pad - l.offsetX) / l.spacing) + 1,
+    j0: Math.floor((-halfHeight - pad - l.offsetY) / dy) - 1,
+    j1: Math.ceil((halfHeight + pad - l.offsetY) / dy) + 1,
   };
 }
 // Arc length of r = pitch * theta, measured in units of pitch.

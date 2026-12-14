@@ -28,12 +28,13 @@ test("dragging the rotated grid origin updates the inspector at canvas zoom", as
     startY = Math.round(origin.y);
   await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await page.mouse.move(startX + 32, startY, { steps: 5 });
+  const drag = Math.round(350 * scale);
+  await page.mouse.move(startX + drag, startY, { steps: 5 });
   await expect(x).toHaveValue("12");
   expect(
-    Math.abs(Number(await y.inputValue()) - (-8 - 32 / scale)),
+    Math.abs(Number(await y.inputValue()) - (-8 - drag / scale)),
   ).toBeLessThan(1);
-  expect((await center(handle)).x).toBeCloseTo(origin.x + 32, 0);
+  expect((await center(handle)).x).toBeCloseTo(origin.x + drag, 0);
   await page.mouse.up();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(y).toHaveValue("-8");
@@ -68,12 +69,12 @@ test("radial layouts move their grid origin in artboard axes and respect pan mod
   for (const grid of ["Spiral", "Concentric grid", "Sunflower grid"]) {
     await page.getByRole("radio", { name: grid, exact: true }).click();
     await page.getByLabel("Start angle", { exact: true }).fill("90");
-    await x.fill("10");
-    await y.fill("20");
+    await x.fill("200");
+    await y.fill("-320");
     await handle.focus();
     await page.keyboard.press("Shift+ArrowRight");
-    await expect(x).toHaveValue("20");
-    await expect(y).toHaveValue("20");
+    await expect(x).toHaveValue("210");
+    await expect(y).toHaveValue("-320");
   }
 
   const board = (await page.locator(".artboard").boundingBox())!;
@@ -83,8 +84,62 @@ test("radial layouts move their grid origin in artboard axes and respect pan mod
   await page.mouse.down();
   await page.mouse.move(awayX + 30, awayY + 15);
   await page.mouse.up();
-  await expect(x).toHaveValue("20");
-  await expect(y).toHaveValue("20");
+  await expect(x).toHaveValue("210");
+  await expect(y).toHaveValue("-320");
   await page.getByRole("button", { name: "Pan canvas" }).click();
   await expect(handle).toHaveCount(0);
+});
+
+test("the rotated grid reaches the corner of a large canvas and survives resize and reopen", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  const file = page.getByRole("button", { name: "File", exact: true });
+  await file.click();
+  await page.getByRole("menuitem", { name: "New project" }).click();
+  await page.getByLabel("Grid spacing", { exact: true }).fill("48");
+  await page.getByLabel("Grid angle", { exact: true }).fill("45");
+  const canvas = page.getByRole("tab", { name: "Canvas", exact: true });
+  const selection = page.getByRole("tab", { name: "Selection", exact: true });
+  await canvas.click();
+  await page.getByLabel("Canvas width", { exact: true }).fill("4096");
+  await page.getByLabel("Canvas height", { exact: true }).fill("4096");
+  await selection.click();
+
+  const x = page.getByLabel("Position offset X", { exact: true });
+  const handle = page.getByRole("button", { name: "Move grid origin" });
+  await x.fill("2896");
+  await x.blur();
+  await expect(x).toHaveValue("2896");
+  const board = (await page.locator(".artboard").boundingBox())!;
+  const origin = await center(handle);
+  expect(origin.x).toBeCloseTo(board.x + board.width, 0);
+  expect(origin.y).toBeCloseTo(board.y + board.height, 0);
+
+  await canvas.click();
+  await page
+    .getByLabel("Aspect ratio", { exact: true })
+    .selectOption("1920x1080");
+  await selection.click();
+  await file.click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "Save project" }).click();
+  const path = await (await download).path();
+  await x.fill("0");
+  await x.blur();
+  await page.locator('input[accept=".json"]').setInputFiles(path!);
+  await expect(x).toHaveValue("2896");
+  await handle.press("Shift+ArrowLeft");
+  await expect(x).toHaveValue("2889");
+
+  // At 90° the short canvas side limits the grid's X offset.
+  await page.getByRole("radio", { name: "Staggered grid" }).click();
+  await page.getByLabel("Grid angle", { exact: true }).fill("90");
+  const y = page.getByLabel("Position offset Y", { exact: true });
+  await x.fill("-960");
+  await y.fill("960");
+  await y.blur();
+  await expect(x).toHaveValue("-540");
+  await expect(y).toHaveValue("960");
 });

@@ -17,7 +17,7 @@ export function CoordinateParameter({
 }: {
   label: string;
   value: Coordinates;
-  min: number;
+  min: number | Coordinates;
   max: number | Coordinates;
   step?: number;
   unit?: string;
@@ -47,7 +47,8 @@ export function CoordinateParameter({
         <span className="coordinate-name">{label}</span>
         {(["x", "y"] as const).map((axis) => {
           const axisName = axis.toUpperCase();
-          const limit = typeof max === "number" ? max : max[axis];
+          const lower = typeof min === "number" ? min : min[axis];
+          const upper = typeof max === "number" ? max : max[axis];
           return (
             <div className="coordinate-field" key={axis}>
               <span
@@ -81,7 +82,7 @@ export function CoordinateParameter({
                   }
                   onChange(
                     axis,
-                    clamp(gesture.startValue + delta * step, min, limit),
+                    clamp(gesture.startValue + delta * step, lower, upper),
                   );
                 }}
                 onLostPointerCapture={(event) => {
@@ -93,8 +94,8 @@ export function CoordinateParameter({
               <ParameterInput
                 label={`${label} ${axisName}`}
                 value={value[axis]}
-                min={min}
-                max={limit}
+                min={lower}
+                max={upper}
                 step={step}
                 onChange={(next) => onChange(axis, next)}
               />

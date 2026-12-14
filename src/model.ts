@@ -111,7 +111,7 @@ export interface PatternSequence {
   marks: string[];
 }
 
-export const GRID_OFFSET_LIMIT = 200;
+export const MAX_CANVAS_SIZE = 4096;
 
 export interface Layer {
   randomLayer?: true;

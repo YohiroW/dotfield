@@ -1,8 +1,8 @@
 import { useContext, useEffect, useRef, type PointerEvent } from "react";
 import { Crosshair } from "lucide-react";
-import { clamp } from "@/engine";
+import { clamp, gridOffsetBounds } from "@/engine";
 import { t } from "@/i18n";
-import { GRID_OFFSET_LIMIT, type Field, type Layer } from "@/model";
+import type { Field, Layer } from "@/model";
 import { EditContext } from "./controls";
 
 export function CanvasPositionHandle({
@@ -40,14 +40,7 @@ export function CanvasPositionHandle({
     [cancel],
   );
 
-  // Rectangular lattices rotate their offsets with the grid. The other
-  // layouts apply their offsets directly to the center of the artboard.
-  const angle =
-    layer.grid === "square" || layer.grid === "hex"
-      ? (layer.angle * Math.PI) / 180
-      : 0;
-  const c = Math.cos(angle),
-    s = Math.sin(angle);
+  const { c, s, min, max } = gridOffsetBounds(layer, width, height);
   const x = field
     ? field.x * width
     : width / 2 + layer.offsetX * c - layer.offsetY * s;
@@ -63,17 +56,11 @@ export function CanvasPositionHandle({
       });
       return;
     }
-    // Imported projects can exceed the inspector range. Keep those axes
-    // continuous when dragging back toward the editable range.
-    const offset = (initial: number, delta: number) =>
-      clamp(
-        initial + Math.round(delta),
-        Math.min(initial, -GRID_OFFSET_LIMIT),
-        Math.max(initial, GRID_OFFSET_LIMIT),
-      );
+    const gridDx = Math.round(dx * c + dy * s);
+    const gridDy = Math.round(-dx * s + dy * c);
     setLayer({
-      offsetX: offset(layer.offsetX, dx * c + dy * s),
-      offsetY: offset(layer.offsetY, -dx * s + dy * c),
+      offsetX: clamp(layer.offsetX + gridDx, min.x, max.x),
+      offsetY: clamp(layer.offsetY + gridDy, min.y, max.y),
     });
   }
 
