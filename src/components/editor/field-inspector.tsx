@@ -210,7 +210,7 @@ export function FieldInspector({
                 value={activeField.detail}
                 min={1}
                 max={6}
-                onChange={(v) => setField({ detail: v })}
+                onChange={(v) => setField({ detail: Math.round(v) })}
               />
               <Label className="select-row">
                 <span>{t("Seed")}</span>

@@ -174,8 +174,24 @@ const esc = (s: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 const num = (n: number) => String(+n.toFixed(5));
+
+// A mask embeds its pixels in the SVG, even if its source layer is excluded.
+// Replace every color channel while preserving the original alpha exactly.
+async function alphaMask(asset: Asset) {
+  const canvas = document.createElement("canvas");
+  canvas.width = asset.width;
+  canvas.height = asset.height;
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(await picture(asset.data), 0, 0);
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
 export async function exportSvg(p: Project, geometry: Geometry[]) {
   geometry = await attachGeometry(p, geometry);
+  const masks = new Map<string, string>();
   const defs: string[] = [],
     groups: string[] = [];
   const byId = new Map(geometry.map((g) => [g.layer.id, g]));
@@ -299,8 +315,13 @@ export async function exportSvg(p: Project, geometry: Geometry[]) {
       if (pic && asset) {
         const maskId = "contour-" + index;
         const position = contourPosition(pic, l);
+        let alpha = masks.get(asset.id);
+        if (!alpha) {
+          alpha = await alphaMask(asset);
+          masks.set(asset.id, alpha);
+        }
         defs.push(
-          `<mask id="${maskId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${p.width}" height="${p.height}" style="mask-type:alpha"><image href="${esc(asset.data)}" x="${-asset.width / 2}" y="${-asset.height / 2}" width="${asset.width}" height="${asset.height}" transform="translate(${num(position.x)} ${num(position.y)}) rotate(${num(pic.rotation)}) scale(${num(pic.scaleX)} ${num(pic.scaleY)})"/></mask>`,
+          `<mask id="${maskId}" maskUnits="userSpaceOnUse" x="0" y="0" width="${p.width}" height="${p.height}" style="mask-type:alpha"><image href="${alpha}" x="${-asset.width / 2}" y="${-asset.height / 2}" width="${asset.width}" height="${asset.height}" transform="translate(${num(position.x)} ${num(position.y)}) rotate(${num(pic.rotation)}) scale(${num(pic.scaleX)} ${num(pic.scaleY)})"/></mask>`,
         );
         mask = ` mask="url(#${maskId})"`;
       }

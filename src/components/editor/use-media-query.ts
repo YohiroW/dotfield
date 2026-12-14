@@ -6,6 +6,8 @@ export function useMediaQuery(query: string) {
     const media = matchMedia(query);
     const update = () => setMatches(media.matches);
     media.addEventListener("change", update);
+    // A resize during startup can happen before the listener is attached.
+    update();
     return () => media.removeEventListener("change", update);
   }, [query]);
   return matches;

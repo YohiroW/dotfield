@@ -3,8 +3,10 @@ export const zhCN: Record<string, string> = {
   "Add random pattern layer": "添加随机图案图层",
   "Reroll pattern in “{name}”": "更换「{name}」的图案",
   "Replace the pattern in “{name}”?": "替换「{name}」中的图案？",
-  "This generates a new pattern in the same layer. You can undo this change.": "将在同一图层生成新图案。你可以撤销这次更换。",
-  "This generates a new pattern and shows the hidden layer. You can undo this change.": "将在同一图层生成新图案，并显示这个已隐藏的图层。你可以撤销这次更换。",
+  "This generates a new pattern in the same layer. You can undo this change.":
+    "将在同一图层生成新图案。你可以撤销这次更换。",
+  "This generates a new pattern and shows the hidden layer. You can undo this change.":
+    "将在同一图层生成新图案，并显示这个已隐藏的图层。你可以撤销这次更换。",
   "Replace pattern": "替换图案",
   "Random layer": "随机图层",
   "Invalid random layer": "随机图层标记无效",
@@ -46,7 +48,7 @@ export const zhCN: Record<string, string> = {
   "Target diameter": "目标点径",
   "Target rotation": "目标旋转角",
   "Local adjustment": "局部调整",
-  "Coordinates": "坐标",
+  Coordinates: "坐标",
   "Draw line controller": "绘制线形控制器",
   "Line controller": "线形控制器",
   "Photo tone": "图片明暗",
@@ -101,6 +103,22 @@ export const zhCN: Record<string, string> = {
   "Saving…": "正在保存…",
   "Saved on this device": "已保存到此设备",
   "Autosave failed": "自动保存失败",
+  "Image scale is out of range. Reset the image size first.":
+    "图片缩放超出允许范围，请先重置图片尺寸。",
+  "Image transform is out of range. Adjust the size or position.":
+    "图片变换超出允许范围，请调整尺寸或位置。",
+  "Autosave paused": "自动保存已暂停",
+  "Another tab saved a newer version. Autosave is paused here.":
+    "另一个标签页已保存新版本。此页的自动保存已暂停。",
+  "Download original": "下载原始存档",
+  "Replace autosave…": "替换自动存档…",
+  "Save a copy": "保存副本",
+  "Reload saved version": "重新加载已保存版本",
+  Retry: "重试",
+  "Discard unsaved changes in this tab and reload the saved project?":
+    "放弃此标签页中未保存的修改，重新加载已保存的项目？",
+  "Replace the unreadable autosave with this project? This cannot be undone.":
+    "使用当前项目替换无法读取的自动存档？此操作无法撤销。",
   "Local storage is unavailable. Use Save project to download a backup.":
     "本地存储不可用。请使用“保存项目”下载备份。",
   "Could not restore autosave: {reason}": "无法恢复自动保存的项目：{reason}",
@@ -380,7 +398,7 @@ export const zhCN: Record<string, string> = {
   "Newsprint still life": "报纸网点静物",
   "Two-ink still life": "双色套印静物",
   "Stipple moon": "点描月面",
-  "Houndstooth": "千鸟格",
+  Houndstooth: "千鸟格",
   "Moiré rosettes": "莫尔花纹",
   "Atomic stars": "复古星芒",
   "Optical fold": "欧普折纹",

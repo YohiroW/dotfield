@@ -80,6 +80,10 @@ You can also add **Photo tone** to an existing dot layer, choose a source and bl
 
 The editor automatically saves the current project in this browser's local storage and restores it on reopening. This is local to the browser and site address; it is not cloud synchronization. Use **File → Save project** to download a portable `.halftone.json` backup, and **File → Open project** to restore it in another browser or device. Imported assets are embedded in the project.
 
+Wait for **Saved on this device** before closing the tab, especially after importing an image. If another tab has saved a newer version, autosave pauses. Choose **Save a copy** to keep your edits before reloading the saved version. If restoration fails, use **Download original** to keep the unreadable record before trying to replace it.
+
+Replacing or deleting the last layer that uses a photo removes that photo from subsequent project files. Hidden source layers and reusable patterns stay in the project. You can undo the change during the current session.
+
 | Format       | Result                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | Project JSON | Editable layers, fields, settings, and embedded assets.                                                                         |
@@ -137,7 +141,7 @@ Use a transparent PNG or WebP for an irregular silhouette. Opaque images produce
 | Project file import   | 64 MB                                                       |
 | PNG export            | 8192 pixels per side and 16 megapixels                      |
 
-Image imports also enforce a combined encoded asset budget of 48 MB. If a preview exceeds the cell limit, increase grid spacing or hide layers.
+Photos and patterns share a combined encoded asset budget of 48 MB. The 64 MB project file limit applies to both saving and opening files. If a preview exceeds the cell limit, increase grid spacing or hide layers.
 
 Playwright includes Chrome and Edge projects with compact and simulated touch layouts. Safari and iOS devices have not been verified.
 

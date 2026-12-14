@@ -88,6 +88,11 @@ export function ParameterInput({
       max={max}
       step={step}
       onFocus={begin}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.currentTarget.blur();
+        }
+      }}
       onBlur={() => {
         if (
           draft !== null &&

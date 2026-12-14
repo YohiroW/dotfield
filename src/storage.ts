@@ -3,6 +3,9 @@ import {
   gridNames,
   defaultJitter,
   MAX_CANVAS_SIZE,
+  validAssetSide,
+  validPictureTransform,
+  type Asset,
   type Project,
 } from "./model";
 import { cleanSvg, loadImage } from "./assets";
@@ -10,6 +13,54 @@ import { shapeNames } from "./shapes";
 
 // A rotated grid can use half the largest canvas diagonal, even after a resize.
 const MAX_GRID_OFFSET = Math.ceil(MAX_CANVAS_SIZE / Math.SQRT2);
+export const MAX_PROJECT_BYTES = 64 * 1024 * 1024;
+
+export function removeUnusedPictures(p: Project) {
+  // Pattern assets are a reusable library. Photos belong to their referencing
+  // layers, including hidden sources and shared copies. Undo owns its own list.
+  const referenced = new Set(
+    p.layers
+      .filter((l) => l.kind === "image" || l.shape === "custom")
+      .map((l) => l.assetId),
+  );
+  p.assets = p.assets.filter(
+    (asset) => asset.purpose !== "picture" || referenced.has(asset.id),
+  );
+}
+
+export function checkAssetBudget(assets: Asset[]) {
+  if (assets.length > 32) {
+    throw Error("A project can contain up to 32 assets.");
+  }
+  let bytes = 0;
+  for (const asset of assets) {
+    check(
+      typeof asset.name === "string" && asset.name.length < 300,
+      "Asset name",
+    );
+    check(typeof asset.data === "string", "Asset size");
+    const size = new Blob([asset.data]).size;
+    check(
+      size <= (asset.purpose === "picture" ? 32 : 8) * 1024 * 1024,
+      "Asset size",
+    );
+    bytes += size;
+    if (bytes > 48 * 1024 * 1024) {
+      throw Error(
+        "Project assets exceed 48 MB. Resize the image before importing.",
+      );
+    }
+  }
+}
+
+export function projectFile(p: Project) {
+  checkAssetBudget(p.assets);
+  const file = new Blob([JSON.stringify(p)], { type: "application/json" });
+  if (file.size > MAX_PROJECT_BYTES) {
+    throw Error("Project files must be smaller than 64 MB.");
+  }
+  return file;
+}
 
 function db(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
@@ -19,27 +70,60 @@ function db(): Promise<IDBDatabase> {
     r.onerror = () => rej(r.error);
   });
 }
-export async function saveLocal(p: Project) {
+export class AutosaveConflict extends Error {}
+
+// Keep the revision outside the project so existing v1 records and downloads
+// stay compatible. Read both keys in one transaction to get a consistent pair.
+export async function loadAutosave(initial?: Project) {
   const d = await db();
   try {
-    await new Promise<void>((res, rej) => {
-      const tx = d.transaction("projects", "readwrite");
-      tx.objectStore("projects").put(p, "latest");
-      tx.oncomplete = () => res();
-      tx.onerror = () => rej(tx.error);
-      tx.onabort = () => rej(tx.error);
+    return await new Promise<{
+      project: Project | undefined;
+      revision: number;
+    }>((resolve, reject) => {
+      const tx = d.transaction("projects", initial ? "readwrite" : "readonly");
+      const store = tx.objectStore("projects");
+      const latest = store.get("latest");
+      const revision = store.get("revision");
+      revision.onsuccess = () => {
+        if (initial && latest.result === undefined) {
+          store.put(initial, "latest");
+        }
+      };
+      tx.oncomplete = () =>
+        resolve({
+          project: latest.result === undefined ? initial : latest.result,
+          revision: revision.result ?? 0,
+        });
+      tx.onabort = () => reject(tx.error);
     });
   } finally {
     d.close();
   }
 }
 export async function loadLocal(): Promise<Project | undefined> {
+  return (await loadAutosave()).project;
+}
+
+export async function saveLocal(p: Project, expectedRevision: number) {
   const d = await db();
   try {
-    return await new Promise((res, rej) => {
-      const r = d.transaction("projects").objectStore("projects").get("latest");
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
+    return await new Promise<number>((resolve, reject) => {
+      const tx = d.transaction("projects", "readwrite");
+      const store = tx.objectStore("projects");
+      const revision = store.get("revision");
+      revision.onsuccess = () => {
+        if ((revision.result ?? 0) !== expectedRevision) {
+          reject(new AutosaveConflict());
+          tx.abort();
+          return;
+        }
+        store.put(p, "latest");
+        store.put(expectedRevision + 1, "revision");
+        tx.commit();
+      };
+      tx.oncomplete = () => resolve(expectedRevision + 1);
+      tx.onabort = () => reject(tx.error);
     });
   } finally {
     d.close();
@@ -75,12 +159,11 @@ export async function validateProject(input: unknown): Promise<Project> {
     "Background",
   );
   check(
-    Array.isArray(p.layers) &&
-      p.layers.length <= 8 &&
-      Array.isArray(p.assets) &&
-      p.assets.length <= 32,
+    Array.isArray(p.layers) && p.layers.length <= 8 && Array.isArray(p.assets),
     "Layer or asset count",
   );
+  removeUnusedPictures(p);
+  checkAssetBudget(p.assets);
   const ids = new Set<string>();
   const id = (s: unknown) => {
     check(
@@ -91,14 +174,8 @@ export async function validateProject(input: unknown): Promise<Project> {
   };
   for (const a of p.assets) {
     id(a.id);
-    check(typeof a.name === "string" && a.name.length < 300, "Asset name");
     check(
-      typeof a.data === "string" &&
-        a.data.length <= (a.purpose === "picture" ? 32 : 8) * 1024 * 1024,
-      "Asset size",
-    );
-    check(
-      number(a.width, 1, 100000) && number(a.height, 1, 100000),
+      validAssetSide(a.width) && validAssetSide(a.height),
       "Asset dimensions",
     );
     if (a.kind === "svg") {
@@ -175,14 +252,7 @@ export async function validateProject(input: unknown): Promise<Project> {
         ),
         "Full-color image asset is missing",
       );
-      check(
-        number(l.x, -1000000, 1000000) &&
-          number(l.y, -1000000, 1000000) &&
-          number(l.scaleX, 0.0001, 10000) &&
-          number(l.scaleY, 0.0001, 10000) &&
-          number(l.rotation, -180, 180),
-        "Transform",
-      );
+      check(validPictureTransform(l), "Transform");
       check(
         typeof l.locked === "boolean" && typeof l.exportEnabled === "boolean",
         "Image layer toggles",
@@ -375,5 +445,7 @@ export async function validateProject(input: unknown): Promise<Project> {
       );
     }
   }
-  return structuredClone(p);
+  // Sanitizing SVG may change the size of the project we would later download.
+  if (p.assets.some((a) => a.kind === "svg")) checkAssetBudget(p.assets);
+  return p;
 }

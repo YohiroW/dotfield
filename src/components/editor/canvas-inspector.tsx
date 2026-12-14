@@ -1,10 +1,9 @@
 import { useContext } from "react";
 import { t } from "@/i18n";
-import { clamp } from "@/engine";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { EditContext, OptionField } from "./controls";
+import { EditContext, OptionField, ParameterInput } from "./controls";
 import { MAX_CANVAS_SIZE, type Project } from "@/model";
 import { InspectorSection } from "./navigation";
 
@@ -23,22 +22,17 @@ export function CanvasInspector({
           {(["width", "height"] as const).map((key, i) => (
             <Label key={key}>
               <span>{i ? t("H") : t("W")}</span>
-              <Input
-                aria-label={i ? t("Canvas height") : t("Canvas width")}
-                type="number"
+              <ParameterInput
+                label={i ? t("Canvas height") : t("Canvas width")}
                 min={64}
                 max={MAX_CANVAS_SIZE}
+                step={1}
                 value={project[key]}
-                onFocus={begin}
-                onBlur={end}
-                onChange={(e) => {
-                  if (e.target.value)
-                    apply((p) => {
-                      p[key] = Math.round(
-                        clamp(+e.target.value, 64, MAX_CANVAS_SIZE),
-                      );
-                    });
-                }}
+                onChange={(value) =>
+                  apply((p) => {
+                    p[key] = Math.round(value);
+                  })
+                }
               />
             </Label>
           ))}

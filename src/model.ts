@@ -112,6 +112,18 @@ export interface PatternSequence {
 }
 
 export const MAX_CANVAS_SIZE = 4096;
+const MAX_ASSET_SIDE = 100000;
+export const validAssetSide = (value: number) =>
+  Number.isFinite(value) && value >= 1 && value <= MAX_ASSET_SIDE;
+
+export function validPictureScale(x: number, y: number) {
+  return (
+    Number.isFinite(x) &&
+    Number.isFinite(y) &&
+    Math.min(x, y) >= 0.0001 &&
+    Math.max(x, y) <= 10000
+  );
+}
 
 export interface Layer {
   randomLayer?: true;
@@ -165,6 +177,18 @@ export interface PictureLayer {
   locked: boolean;
   exportEnabled: boolean;
 }
+
+export function validPictureTransform(layer: PictureLayer) {
+  return (
+    validPictureScale(layer.scaleX, layer.scaleY) &&
+    Number.isFinite(layer.x) &&
+    Number.isFinite(layer.y) &&
+    Number.isFinite(layer.rotation) &&
+    Math.abs(layer.x) <= 1000000 &&
+    Math.abs(layer.y) <= 1000000 &&
+    Math.abs(layer.rotation) <= 180
+  );
+}
 export type ProjectLayer = Layer | PictureLayer;
 export function dotLayer(p: Project, id: string): Layer {
   const l = p.layers.find((l) => l.id === id);
@@ -210,6 +234,9 @@ export function fitPicture(
         p.width / (asset.width * c + height * s),
         p.height / (asset.width * s + height * c),
       );
+  if (!validPictureScale(scale, scale * aspect)) {
+    throw Error("Image scale is out of range. Reset the image size first.");
+  }
   return {
     x: p.width / 2,
     y: p.height / 2,
@@ -309,7 +336,7 @@ export function photoHalftoneLayer(source: PictureLayer): Layer {
   tone.photo!.pictureId = source.id;
   return {
     ...layer(),
-    name: "Halftone / " + source.name,
+    name: ("Halftone / " + source.name).slice(0, 299),
     color: printColors.graphite,
     fields: [tone],
   };

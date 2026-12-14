@@ -1,4 +1,4 @@
-import type { Asset, PictureLayer } from "./model";
+import { validPictureScale, type Asset, type PictureLayer } from "./model";
 
 export type ReplacementSizing = "fit" | "keep-dimensions";
 
@@ -14,7 +14,7 @@ export function replacementScale(
   const fit = Math.min(widthRatio, heightRatio);
   const scaleX = sizing === "fit" ? fit : widthRatio;
   const scaleY = sizing === "fit" ? fit : heightRatio;
-  if (Math.min(scaleX, scaleY) < 0.0001 || Math.max(scaleX, scaleY) > 10000)
+  if (!validPictureScale(scaleX, scaleY))
     throw Error(
       "Replacement scale is out of range. Resize the frame or choose a different image.",
     );

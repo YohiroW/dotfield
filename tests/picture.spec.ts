@@ -1,4 +1,101 @@
 import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { blank, pictureLayer, type Project } from "../src/model";
+
+test("middle drag pans over images and right drag never edits the layer", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  await page
+    .getByLabel("Import image layer")
+    .setInputFiles("tests/fixtures/v1-contour.png");
+  const x = page.getByLabel("Image center X", { exact: true });
+  await expect(x).toHaveValue("600");
+  const board = page.locator(".artboard");
+  for (const button of ["middle", "right"] as const) {
+    const before = (await board.boundingBox())!;
+    const cx = before.x + before.width / 2;
+    const cy = before.y + before.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button });
+    await page.mouse.move(cx + 35, cy + 25, { steps: 3 });
+    await page.mouse.up({ button });
+    await expect(x).toHaveValue("600");
+    expect((await board.boundingBox())!.x - before.x).toBe(
+      button === "middle" ? 35 : 0,
+    );
+  }
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(x).toHaveCount(0);
+});
+
+test("a full library can replace a photo and removes only unreferenced originals from the saved file", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  const p: Project = blank();
+  const bytes = await readFile("tests/fixtures/v1-contour.png");
+  const source = {
+    id: "picture",
+    name: "old.png",
+    purpose: "picture" as const,
+    kind: "png" as const,
+    data: "data:image/png;base64," + bytes.toString("base64"),
+    width: bytes.readUInt32BE(16),
+    height: bytes.readUInt32BE(20),
+  };
+  p.assets = [
+    source,
+    ...Array.from({ length: 31 }, (_, index) => ({
+      id: "pattern-" + index,
+      name: "shape.svg",
+      kind: "svg" as const,
+      data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>',
+      width: 8,
+      height: 8,
+    })),
+  ];
+  p.layers = [pictureLayer(source, p)];
+  await page.locator('input[accept=".json"]').setInputFiles({
+    name: "full.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(p)),
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Replace image", exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({ name: "new.png", mimeType: "image/png", buffer: bytes });
+  await expect(page.locator(".picture-preview img")).toHaveAttribute(
+    "alt",
+    "new.png",
+  );
+  const savedAssets = async () => {
+    await page.getByRole("button", { name: "File", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("menuitem", { name: "Save project" }).click();
+    const file: Project = JSON.parse(
+      await readFile(await (await download).path()!, "utf8"),
+    );
+    return file.assets.map((asset) => asset.name);
+  };
+  const replaced = await savedAssets();
+  expect(replaced).toHaveLength(32);
+  expect(replaced).not.toContain("old.png");
+  const selected = page.locator(".layer-card.selected");
+  await selected.hover();
+  await selected.getByRole("button", { name: /^Delete layer / }).click();
+  expect(await savedAssets()).toEqual(Array(31).fill("shape.svg"));
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".picture-preview img")).toHaveAttribute(
+    "alt",
+    "new.png",
+  );
+});
 test("picture import, placement, lock, reference switch and persistence", async ({
   page,
 }) => {

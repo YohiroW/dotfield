@@ -18,9 +18,9 @@ test("contour alpha clipping, halo, transforms, exports and deleted source", asy
     source.width = 80;
     source.height = 80;
     const sx = source.getContext("2d")!;
-    sx.fillStyle = "rgba(0,0,0,0.5)";
+    sx.fillStyle = "rgba(80,125,10,0.5)";
     sx.fillRect(10, 10, 60, 60);
-    sx.fillStyle = "#000";
+    sx.fillStyle = "#b625a2";
     sx.fillRect(20, 20, 40, 40);
     const asset = {
       id: m.uid(),
@@ -35,6 +35,7 @@ test("contour alpha clipping, halo, transforms, exports and deleted source", asy
     const pic = m.pictureLayer(asset, p);
     pic.scaleX = pic.scaleY = 1;
     pic.visible = false;
+    pic.exportEnabled = false;
     const dots = p.layers[0];
     dots.fields = [m.field("uniform")];
     dots.spacing = 8;
@@ -61,6 +62,17 @@ test("contour alpha clipping, halo, transforms, exports and deleted source", asy
       alpha(inside, 80, 128),
     ];
     const svg = await r.exportSvg(p, geometry());
+    const mask = new DOMParser()
+      .parseFromString(svg, "image/svg+xml")
+      .querySelector("mask image")!;
+    const maskImage = new Image();
+    maskImage.src = mask.getAttribute("href")!;
+    await maskImage.decode();
+    const maskCanvas = document.createElement("canvas");
+    const maskContext = maskCanvas.getContext("2d")!;
+    maskContext.drawImage(maskImage, 0, 0);
+    const maskPixel = (x: number) =>
+      Array.from(maskContext.getImageData(x, 40, 1, 1).data);
     const im = new Image();
     im.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     await im.decode();
@@ -91,7 +103,8 @@ test("contour alpha clipping, halo, transforms, exports and deleted source", asy
       missing,
       pngSize: png.size,
       binding: validated.layers[0].attachment,
-      svg,
+      containsOriginal: svg.includes(asset.data),
+      maskPixels: [maskPixel(15), maskPixel(40)],
     };
   });
   expect(result.insideSamples[0]).toBe(255);
@@ -99,6 +112,11 @@ test("contour alpha clipping, halo, transforms, exports and deleted source", asy
   expect(result.insideSamples[1]).toBeLessThanOrEqual(129);
   expect(result.insideSamples[2]).toBe(0);
   expect(result.svgSamples).toEqual(result.insideSamples);
+  expect(result.containsOriginal).toBe(false);
+  expect(result.maskPixels).toEqual([
+    [255, 255, 255, 128],
+    [255, 255, 255, 255],
+  ]);
   expect(result.before.length).toBeGreaterThan(0);
   expect(result.before.some((v: number[]) => v[2] < 12)).toBe(true);
   expect(result.after.map((v: any) => [v.x, v.y, v.size])).not.toEqual(

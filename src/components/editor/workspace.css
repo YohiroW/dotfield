@@ -127,8 +127,31 @@
   background: var(--muted-foreground);
 }
 .local-label[data-status="Autosave failed"] .status-dot,
+.local-label[data-status="Autosave paused"] .status-dot,
 .status-dot[data-error="true"] {
   background: var(--destructive);
+}
+.autosave-warning {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--selected-border);
+  background: var(--selected);
+  font-size: 13px;
+  overflow-y: auto;
+  max-height: 36dvh;
+}
+.autosave-warning > span {
+  flex: 1 1 20rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 420px) {
+  .autosave-warning button {
+    flex: 1 1 auto;
+    white-space: normal;
+  }
 }
 .header-actions {
   justify-self: center;

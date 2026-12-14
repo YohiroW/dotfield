@@ -3,6 +3,7 @@ import { SourceComparison } from "@/components/editor/source-comparison";
 import { ArtboardRulers } from "@/components/editor/artboard-rulers";
 import { CircleDot, Columns2, PenLine } from "lucide-react";
 import { useArtworkGeometry } from "@/components/editor/use-artwork-geometry";
+import { useAutosave } from "@/components/editor/use-autosave";
 import { CanvasPositionHandle } from "@/components/editor/canvas-position-handle";
 import { CanvasController } from "@/components/editor/canvas-controller";
 import { RowDeleteReveal } from "@/components/editor/row-delete-reveal";
@@ -55,6 +56,8 @@ import {
   type Layer,
   type PictureLayer,
   pictureLayer,
+  fitPicture,
+  validPictureTransform,
   photoHalftoneLayer,
   dotLayer,
   type Field,
@@ -72,7 +75,13 @@ import { clamp } from "@/engine";
 import { rollRandomLayer } from "@/pattern-generation";
 import { paint, exportSvg, exportPng, download } from "@/render";
 import { readPicture, readAsset, cropAsset } from "@/assets";
-import { loadLocal, saveLocal, validateProject } from "@/storage";
+import {
+  checkAssetBudget,
+  MAX_PROJECT_BYTES,
+  projectFile,
+  removeUnusedPictures,
+  validateProject,
+} from "@/storage";
 
 import { FileMenu, LanguageMenu } from "@/components/editor/navigation";
 import { ThemeMenu } from "@/components/editor/theme-menu";
@@ -185,9 +194,23 @@ export function Workbench() {
     projectRef = useRef(project);
   const [selected, setSelected] = useState(project.layers[0]?.id || ""),
     [fieldId, setFieldId] = useState<string | null>(null);
-  const [ready, setReady] = useState(false),
-    [saveStatus, setSaveStatus] = useState("Restoring…"),
-    [notice, setNotice] = useState<(Notice & { artboard?: boolean }) | null>(null),
+  const restore = useCallback((valid: Project) => {
+    projectRef.current = valid;
+    setProject(valid);
+    setSelected(valid.layers[0]?.id || "");
+  }, []);
+  const {
+    ready,
+    status: saveStatus,
+    issue,
+    changed,
+    flush,
+    reload,
+    resume,
+  } = useAutosave(project, restore);
+  const [notice, setNotice] = useState<
+      (Notice & { artboard?: boolean }) | null
+    >(null),
     [modal, setModal] = useState<"presets" | "export" | "pattern" | null>(null),
     [busy, setBusy] = useState(false);
   // Only an uninterrupted run may replace a pattern without confirmation.
@@ -238,6 +261,14 @@ export function Workbench() {
       layerId: string;
       sizing: ReplacementSizing;
     } | null>(null);
+  const updateProject = useCallback(
+    (next: Project) => {
+      projectRef.current = next;
+      setProject(next);
+      changed(next, transaction.current !== null);
+    },
+    [changed],
+  );
   const begin = () => {
     if (!transaction.current) transaction.current = projectRef.current;
   };
@@ -249,75 +280,95 @@ export function Workbench() {
       setHistoryVersion((v) => v + 1);
     }
     transaction.current = null;
+    void flush();
   };
   const cancelEdit = useCallback(() => {
     const previous = transaction.current;
     transaction.current = null;
-    if (previous) {
-      projectRef.current = previous;
-      setProject(previous);
+    if (previous && previous !== projectRef.current) {
+      updateProject(previous);
     }
-  }, []);
-  const apply = useCallback((mutate: (p: Project) => void) => {
-    const before = projectRef.current,
-      next: Project = {
-        ...structuredClone({ ...before, assets: [] }),
-        // Image payloads are immutable strings. Clone mutable metadata only,
-        // so dragging a full-resolution picture does not copy/stringify MBs.
-        assets: before.assets.map((a) => ({
-          ...a,
-          ...(a.crop ? { crop: { ...a.crop } } : {}),
-        })),
-      };
-    mutate(next);
-    const samePayloads =
-      before.assets.length === next.assets.length &&
-      before.assets.every((a, i) => a.data === next.assets[i].data);
-    const metadata = (p: Project) => ({
-      ...p,
-      assets: p.assets.map(({ data, ...a }) => a),
-    });
-    if (
-      samePayloads &&
-      JSON.stringify(metadata(before)) === JSON.stringify(metadata(next))
-    )
-      return;
-    if (!transaction.current) {
-      undoStack.current.push(before);
-      undoStack.current = undoStack.current.slice(-60);
-      redoStack.current = [];
-      setHistoryVersion((v) => v + 1);
-    }
-    projectRef.current = next;
-    setProject(next);
-  }, []);
-  const replace = (next: Project) =>
+  }, [updateProject]);
+  const apply = useCallback(
+    (mutate: (p: Project) => void) => {
+      const before = projectRef.current,
+        next: Project = {
+          ...structuredClone({ ...before, assets: [] }),
+          // Image payloads are immutable strings. Clone mutable metadata only,
+          // so dragging a full-resolution picture does not copy/stringify MBs.
+          assets: before.assets.map((a) => ({
+            ...a,
+            ...(a.crop ? { crop: { ...a.crop } } : {}),
+          })),
+        };
+      mutate(next);
+      for (const layer of next.layers) {
+        if (layer.kind === "image" && !validPictureTransform(layer)) {
+          setNotice({
+            kind: "error",
+            key: "Image transform is out of range. Adjust the size or position.",
+          });
+          return;
+        }
+      }
+      const samePayloads =
+        before.assets.length === next.assets.length &&
+        before.assets.every((a, i) => a.data === next.assets[i].data);
+      const metadata = (p: Project) => ({
+        ...p,
+        assets: p.assets.map(({ data, ...a }) => a),
+      });
+      if (
+        samePayloads &&
+        JSON.stringify(metadata(before)) === JSON.stringify(metadata(next))
+      )
+        return;
+      if (!transaction.current) {
+        undoStack.current.push(before);
+        undoStack.current = undoStack.current.slice(-60);
+        redoStack.current = [];
+        setHistoryVersion((v) => v + 1);
+      }
+      updateProject(next);
+    },
+    [updateProject],
+  );
+  const resetWorkspace = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setTool("select");
+    setCompareField(null);
+    setInspectorTab("selection");
+    setFieldId(null);
+  };
+  const replace = (next: Project) => {
     apply((p) => {
       lastRoll.current = null;
       delete p.customName;
       Object.assign(p, next);
     });
+    resetWorkspace();
+    setSelected(next.layers[0]?.id || "");
+  };
   const undo = () => {
     lastRoll.current = null;
-    setNotice((message) => message?.artboard ? null : message);
+    setNotice((message) => (message?.artboard ? null : message));
     end();
     const prev = undoStack.current.pop();
     if (prev) {
       redoStack.current.push(projectRef.current);
-      projectRef.current = prev;
-      setProject(prev);
+      updateProject(prev);
       setHistoryVersion((v) => v + 1);
     }
   };
   const redo = () => {
     lastRoll.current = null;
-    setNotice((message) => message?.artboard ? null : message);
+    setNotice((message) => (message?.artboard ? null : message));
     end();
     const next = redoStack.current.pop();
     if (next) {
       undoStack.current.push(projectRef.current);
-      projectRef.current = next;
-      setProject(next);
+      updateProject(next);
       setHistoryVersion((v) => v + 1);
     }
   };
@@ -428,65 +479,14 @@ export function Workbench() {
       );
   };
   useEffect(() => {
-    let live = true;
-    (async () => {
-      try {
-        const stored = await loadLocal();
-        if (stored) {
-          const valid = await validateProject(stored);
-          if (live) {
-            projectRef.current = valid;
-            setProject(valid);
-            setSelected(valid.layers[0]?.id || "");
-          }
-        }
-      } catch (e) {
-        if (live)
-          reportFailure({
-            key: "Could not restore autosave: {reason}",
-            values: { reason: errorMessage(e) },
-          });
-      } finally {
-        if (live) setReady(true);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!ready) return;
-    setSaveStatus("Saving…");
-    let live = true;
-    const timer = setTimeout(
-      () =>
-        saveLocal(project)
-          .then(() => {
-            if (live) setSaveStatus("Saved on this device");
-          })
-          .catch(() => {
-            if (live) {
-              setSaveStatus("Autosave failed");
-              reportFailure({
-                key: "Local storage is unavailable. Use Save project to download a backup.",
-              });
-            }
-          }),
-      600,
-    );
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [project, ready]);
-  useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 6500);
     return () => clearTimeout(timer);
   }, [notice]);
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     const el = workspace.current;
     if (!el) return;
+    setViewport({ width: el.clientWidth, height: el.clientHeight });
     const obs = new ResizeObserver(([entry]) =>
       setViewport({
         width: entry.contentRect.width,
@@ -495,7 +495,7 @@ export function Workbench() {
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, []);
+  }, [ready]);
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
       if (modal || e.defaultPrevented) return;
@@ -539,7 +539,7 @@ export function Workbench() {
     displayHeight = project.height * displayScale;
   useEffect(() => {
     let cancelled = false;
-    if (geometryResult.pending) return;
+    if (!ready || geometryResult.pending) return;
     const timer = requestAnimationFrame(() => {
       (async () => {
         const start = performance.now(),
@@ -575,6 +575,7 @@ export function Workbench() {
       cancelAnimationFrame(timer);
     };
   }, [
+    ready,
     previewProject,
     geometryResult.geometry,
     geometryResult.pending,
@@ -589,10 +590,8 @@ export function Workbench() {
       });
     });
     setSelected(p.layers[0].id);
-    setFieldId(null);
     setModal(null);
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    resetWorkspace();
   }
   const randomLabel = randomLayer
     ? t("Reroll pattern in “{name}”", { name: localizedName(randomLayer) })
@@ -625,7 +624,9 @@ export function Workbench() {
       setNotice({
         kind: "success",
         artboard: true,
-        key: randomLayer ? "Updated random layer “{name}”" : "Added random layer “{name}”",
+        key: randomLayer
+          ? "Updated random layer “{name}”"
+          : "Added random layer “{name}”",
         values: { name: localizedName(candidate) },
       });
     } catch (error) {
@@ -656,6 +657,7 @@ export function Workbench() {
     l.name = current.customName
       ? t("{name} copy", { name: current.name })
       : current.name + " copy";
+    l.name = l.name.slice(0, 299);
     if (l.kind === "dots") {
       delete l.randomLayer;
       delete l.randomSequence;
@@ -670,6 +672,7 @@ export function Workbench() {
   const deleteLayer = (id: string) => {
     apply((p) => {
       p.layers = p.layers.filter((layer) => layer.id !== id);
+      removeUnusedPictures(p);
     });
     if (current?.id === id) setFieldId(null);
   };
@@ -737,9 +740,8 @@ export function Workbench() {
         const l = p.layers.find((l) => l.id === layerId);
         if (l?.kind !== "dots")
           throw Error("The pattern layer no longer exists.");
-        if (p.assets.length >= 32)
-          throw Error("A project can contain up to 32 assets.");
         p.assets.push(a);
+        checkAssetBudget(p.assets);
         l.assetId = a.id;
         l.shape = "custom";
       });
@@ -772,13 +774,11 @@ export function Workbench() {
       );
       dots.max = dots.spacing;
       next.assets = [asset];
+      checkAssetBudget(next.assets);
       next.layers = [source, dots];
       replace(next);
       setSelected(dots.id);
       setFieldId(dots.fields[0].id);
-      setTool("select");
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
       revealInspector();
     } catch (e) {
       reportFailure(errorMessage(e));
@@ -793,15 +793,6 @@ export function Workbench() {
     try {
       const a = await readPicture(file),
         p = projectRef.current;
-      if (p.assets.length >= 32)
-        throw Error("A project can contain up to 32 assets.");
-      if (
-        p.assets.reduce((n, a) => n + a.data.length, 0) + a.data.length >
-        48 * 1024 * 1024
-      )
-        throw Error(
-          "Project assets exceed 48 MB. Resize the image before importing.",
-        );
       if (!replacement && p.layers.length >= 8)
         throw Error("A project can contain up to 8 layers.");
       const l = pictureLayer(a, p);
@@ -817,7 +808,9 @@ export function Workbench() {
             replacementScale(old, previous, a, replacement.sizing),
           );
           old.assetId = a.id;
+          removeUnusedPictures(next);
         } else next.layers.push(l);
+        checkAssetBudget(next.assets);
       });
       setSelected(replacement?.layerId ?? l.id);
       setFieldId(null);
@@ -851,24 +844,20 @@ export function Workbench() {
       setBusy(false);
     }
   };
-  const saveFile = () =>
-    download(
-      new Blob([JSON.stringify(project, null, 2)], {
-        type: "application/json",
-      }),
-      project.name + ".halftone.json",
-    );
+  const saveFile = () => {
+    try {
+      download(projectFile(project), project.name + ".halftone.json");
+    } catch (error) {
+      reportFailure(errorMessage(error));
+    }
+  };
   const openProject = async (file: File) => {
     setBusy(true);
     try {
-      if (file.size > 64 * 1024 * 1024)
+      if (file.size > MAX_PROJECT_BYTES)
         throw Error("Project files must be smaller than 64 MB.");
       const next = await validateProject(JSON.parse(await file.text()));
       replace(next);
-      setSelected(next.layers[0]?.id || "");
-      setFieldId(null);
-      setPan({ x: 0, y: 0 });
-      setZoom(1);
       notify("Project opened");
     } catch (e) {
       reportFailure(errorMessage(e));
@@ -966,9 +955,11 @@ export function Workbench() {
     window.addEventListener("keydown", key);
   };
   const pointerStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 1 && (e.target as HTMLElement).closest("button")) return;
+    if (!e.isPrimary || (e.button !== 0 && e.button !== 1)) return;
+    if (e.button === 0 && (e.target as HTMLElement).closest("button")) return;
     const el = e.currentTarget;
     if (
+      e.button === 0 &&
       tool === "select" &&
       activePicture?.visible &&
       !activePicture.locked &&
@@ -1040,6 +1031,13 @@ export function Workbench() {
       el.addEventListener("pointercancel", up);
     }
   };
+  if (!ready) {
+    return (
+      <div className="loading-overlay" role="status">
+        {t("Restoring your workspace…")}
+      </div>
+    );
+  }
   return (
     <EditContext.Provider value={{ begin, end }}>
       <div
@@ -1082,12 +1080,7 @@ export function Workbench() {
           </div>
           <div className="header-actions">
             <FileMenu
-              onNew={() => {
-                const p = blank();
-                replace(p);
-                setSelected(p.layers[0].id);
-                setFieldId(null);
-              }}
+              onNew={() => replace(blank())}
               onOpen={() => projectInput.current?.click()}
               onSave={saveFile}
               randomCommand={
@@ -1166,6 +1159,53 @@ export function Workbench() {
             </div>
           </div>
         </header>
+        {issue && (
+          <div className="autosave-warning">
+            <span role="alert">
+              {issue.kind === "restore"
+                ? t("Could not restore autosave: {reason}", {
+                    reason: issue.reason,
+                  })
+                : issue.kind === "conflict"
+                  ? t(
+                      "Another tab saved a newer version. Autosave is paused here.",
+                    )
+                  : t(
+                      "Local storage is unavailable. Use Save project to download a backup.",
+                    )}
+            </span>
+            {issue.kind === "restore" && issue.original !== undefined ? (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    download(
+                      new Blob([JSON.stringify(issue.original)], {
+                        type: "application/json",
+                      }),
+                      "autosave-recovery.halftone.json",
+                    );
+                  }}
+                >
+                  {t("Download original")}
+                </Button>
+                <Button variant="outline" onClick={resume}>
+                  {t("Replace autosave…")}
+                </Button>
+              </>
+            ) : (
+              <Button variant="outline" onClick={saveFile}>
+                {t("Save a copy")}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={issue.kind === "write" ? resume : reload}
+            >
+              {t(issue.kind === "conflict" ? "Reload saved version" : "Retry")}
+            </Button>
+          </div>
+        )}
         <div
           className={`main-layout ${showLayers ? "with-layers" : ""} ${showInspector ? "with-inspector" : ""}`}
         >
@@ -1246,7 +1286,9 @@ export function Workbench() {
                       number: reverseIndex + 1,
                       name: localizedName(l),
                     })}
-                    actionsLabel={t("Actions for {name}", { name: localizedName(l) })}
+                    actionsLabel={t("Actions for {name}", {
+                      name: localizedName(l),
+                    })}
                     onDelete={() => deleteLayer(l.id)}
                   >
                     <ToggleGroupItem
@@ -1259,7 +1301,8 @@ export function Workbench() {
                     >
                       <div
                         className={
-                          "layer-thumb" + (project.transparent ? " checker" : "")
+                          "layer-thumb" +
+                          (project.transparent ? " checker" : "")
                         }
                         style={
                           {
@@ -1271,7 +1314,8 @@ export function Workbench() {
                           <img
                             alt=""
                             src={
-                              project.assets.find((a) => a.id === l.assetId)?.data
+                              project.assets.find((a) => a.id === l.assetId)
+                                ?.data
                             }
                           />
                         ) : l.shape === "custom" ? (
@@ -1496,7 +1540,10 @@ export function Workbench() {
                     )}
                   </span>
                 ) : notice?.artboard ? (
-                  <span role="status" className="block max-w-[min(70vw,24rem)] truncate">
+                  <span
+                    role="status"
+                    className="block max-w-[min(70vw,24rem)] truncate"
+                  >
                     {t(notice.key, notice.values)}
                   </span>
                 ) : (
@@ -1839,7 +1886,9 @@ export function Workbench() {
                           title={localizedName(current)}
                           onClick={() => {
                             setFieldId(null);
-                            requestAnimationFrame(() => layerNameInput.current?.focus());
+                            requestAnimationFrame(() =>
+                              layerNameInput.current?.focus(),
+                            );
                           }}
                         >
                           <ChevronLeft size={14} />
@@ -1896,7 +1945,9 @@ export function Workbench() {
                             disabled={project.layers.length >= 8}
                             onClick={() => {
                               const dots = layer();
-                              dots.name = "Contour / " + activePicture.name;
+                              dots.name = (
+                                "Contour / " + activePicture.name
+                              ).slice(0, 299);
                               dots.spacing = Math.max(
                                 10,
                                 Math.ceil(
@@ -1957,6 +2008,20 @@ export function Workbench() {
                           asset={pictureAsset}
                           project={project}
                           change={setPicture}
+                          fit={(cover) => {
+                            try {
+                              setPicture(
+                                fitPicture(
+                                  activePicture,
+                                  pictureAsset,
+                                  project,
+                                  cover,
+                                ),
+                              );
+                            } catch (error) {
+                              reportFailure(errorMessage(error));
+                            }
+                          }}
                           busy={busy}
                           replace={(sizing) => {
                             pictureReplace.current = {
@@ -2106,11 +2171,6 @@ export function Workbench() {
             e.target.value = "";
           }}
         />
-        {!ready && (
-          <div className="loading-overlay">
-            {t("Restoring your workspace…")}
-          </div>
-        )}
         {notice && !notice.artboard && !modal && (
           <EditorNotice notice={notice} className="toast">
             <ToolButton

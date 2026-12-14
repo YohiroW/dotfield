@@ -38,9 +38,7 @@ test("layer and field navigation work from the keyboard and expose selection", a
   await page.keyboard.press("End");
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toHaveAttribute("aria-checked", "true");
-  await expect(page.locator(".field-owner")).toContainText(
-    "Black plate",
-  );
+  await expect(page.locator(".field-owner")).toContainText("Black plate");
   await page.keyboard.press("Home");
   await expect(rows.first()).toBeFocused();
   await expect(rows.first()).toHaveAttribute("aria-checked", "true");
@@ -49,9 +47,7 @@ test("layer and field navigation work from the keyboard and expose selection", a
   await expect(
     page.getByRole("heading", { name: "Field properties" }),
   ).toBeVisible();
-  await expect(page.locator(".inspector-context")).toContainText(
-    "Layer 3",
-  );
+  await expect(page.locator(".inspector-context")).toContainText("Layer 3");
   await page.getByRole("button", { name: "Back to layer" }).click();
   await expect(
     page.getByRole("heading", { name: "Layer properties" }),
@@ -83,6 +79,50 @@ test("canvas settings stay independent and proportions reflect the actual docume
   await expect(page.locator(".canvas-error")).toHaveCount(0);
   await page.getByRole("tab", { name: "Selection", exact: true }).click();
   await expect(page.getByLabel("Layer name")).toBeVisible();
+});
+
+test("typing a canvas dimension preserves the draft and undoes in one step", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Canvas", exact: true }).click();
+  for (const [axis, value] of [
+    ["width", "1920"],
+    ["height", "1080"],
+  ]) {
+    const input = page.getByLabel("Canvas " + axis, { exact: true });
+    await input.press("Control+a");
+    await input.pressSequentially(value);
+    await input.press("Enter");
+    await expect(input).toHaveValue(value);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(input).toHaveValue("1200");
+  }
+});
+
+test("a new project starts fitted in selection mode after panning and zooming", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".loading-overlay")).toHaveCount(0);
+  const board = page.locator(".artboard");
+  const original = (await board.boundingBox())!;
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Pan canvas" }).click();
+  await page.mouse.move(360, 350);
+  await page.mouse.down();
+  await page.mouse.move(1320, 390);
+  await page.mouse.up();
+  expect((await board.boundingBox())!.x).toBeGreaterThan(1100);
+  await page.getByRole("button", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New project" }).click();
+  await expect(
+    page.getByRole("button", { name: "Select or move field center" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(await board.boundingBox()).toEqual(original);
+  await expect(
+    page.getByRole("button", { name: "Move grid origin" }),
+  ).toBeInViewport();
 });
 
 test("percentage editing preserves normalized project values and undo", async ({

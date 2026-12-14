@@ -1,12 +1,7 @@
 import React from "react";
 import { ChevronDown, Upload } from "lucide-react";
 import { t } from "@/i18n";
-import {
-  fitPicture,
-  type Asset,
-  type PictureLayer,
-  type Project,
-} from "@/model";
+import { type Asset, type PictureLayer, type Project } from "@/model";
 import { clamp } from "@/engine";
 import { EditContext, NumericParameter, OptionField } from "./controls";
 import { InspectorSection } from "./navigation";
@@ -26,6 +21,7 @@ export function PictureInspector({
   asset,
   project,
   change,
+  fit,
   replace,
   busy,
 }: {
@@ -33,6 +29,7 @@ export function PictureInspector({
   asset: Asset;
   project: Project;
   change: (patch: Partial<PictureLayer>) => void;
+  fit: (cover: boolean) => void;
   replace: (sizing: ReplacementSizing) => void;
   busy: boolean;
 }) {
@@ -218,16 +215,10 @@ export function PictureInspector({
             >
               {t("Center image")}
             </Button>
-            <Button
-              variant="outline"
-              onClick={() => change(fitPicture(l, asset, project))}
-            >
+            <Button variant="outline" onClick={() => fit(false)}>
               {t("Fit canvas")}
             </Button>
-            <Button
-              variant="outline"
-              onClick={() => change(fitPicture(l, asset, project, true))}
-            >
+            <Button variant="outline" onClick={() => fit(true)}>
               {t("Fill canvas")}
             </Button>
           </div>

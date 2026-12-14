@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { uid, type Asset } from "./model";
+import { uid, validAssetSide, type Asset } from "./model";
 const tags = [
   "svg",
   "g",
@@ -126,7 +126,7 @@ export function cleanSvg(raw: string): {
     height = parseFloat(h);
     root.setAttribute("viewBox", "0 0 " + width + " " + height);
   }
-  if (!width || !height || width > 100000 || height > 100000)
+  if (!validAssetSide(width) || !validAssetSide(height))
     throw Error("SVG dimensions are out of range.");
   root.setAttribute("width", String(width));
   root.setAttribute("height", String(height));
@@ -174,9 +174,11 @@ export async function readAsset(file: File): Promise<Asset> {
     const r = new FileReader();
     r.onload = () => res(String(r.result));
     r.onerror = rej;
-    r.readAsDataURL(file);
+    r.readAsDataURL(file.slice(0, file.size, "image/png"));
   });
   const im = await loadImage(data);
+  if (!validAssetSide(im.width) || !validAssetSide(im.height))
+    throw Error("Invalid project: Asset dimensions");
   if (im.width * im.height > 16000000)
     throw Error("PNG assets must not exceed 16 megapixels.");
   return {
@@ -196,6 +198,8 @@ export async function readPicture(file: File): Promise<Asset> {
   const url = URL.createObjectURL(file);
   try {
     const im = await loadImage(url);
+    if (!validAssetSide(im.width) || !validAssetSide(im.height))
+      throw Error("Invalid project: Asset dimensions");
     if (im.width * im.height > 16000000)
       throw Error("Images must not exceed 16 megapixels.");
     // Canonical PNG retains color/alpha and freezes animated sources to one frame.
@@ -204,6 +208,9 @@ export async function readPicture(file: File): Promise<Asset> {
     c.height = im.height;
     c.getContext("2d")!.drawImage(im, 0, 0);
     const data = c.toDataURL("image/png");
+    if (!data.startsWith("data:image/png;base64,")) {
+      throw Error("Could not decode the pattern image.");
+    }
     if (data.length > 32 * 1024 * 1024)
       throw Error(
         "The decoded image is too large. Reduce its resolution first.",
