@@ -36,7 +36,7 @@ To create a production build:
 npm run build
 ```
 
-The static site is written to `dist/`. Serve that directory with a static web server. For hosting under a subdirectory, set Vite's base path to match the deployment URL.
+The static site is written to `dist/` with relative asset paths. Serve its contents at the site root or in a subdirectory such as `/dotfield/`. The server must serve `index.html` for directory URLs.
 
 ## Language
 
